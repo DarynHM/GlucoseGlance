@@ -1,0 +1,256 @@
+using System.Text;
+using GlucoseGlance.Glucose;
+using GlucoseGlance.Nightscout;
+
+namespace GlucoseGlance.Tests;
+
+public class NightscoutClientTests
+{
+    private static readonly Uri Site = new("https://ns.example/");
+    private static readonly DateTimeOffset Now = new(2026, 12, 16, 12, 0, 0, TimeSpan.Zero);
+    private const string AccessToken = "readable-0123456789abcdef";
+
+    private static string Entries(params (double Sgv, DateTimeOffset Time, string Direction)[] entries) =>
+        "[" + string.Join(",", entries.Select(e =>
+            $"{{\"_id\":\"x\",\"sgv\":{e.Sgv},\"date\":{e.Time.ToUnixTimeMilliseconds()},\"direction\":\"{e.Direction}\",\"type\":\"sgv\"}}")) + "]";
+
+    private static string Session(string token, DateTimeOffset expires, string permission = "*:*:read") =>
+        $"{{\"token\":\"{token}\",\"sub\":\"glance\",\"permissionGroups\":[[\"{permission}\"]],\"iat\":1,\"exp\":{expires.ToUnixTimeSeconds()}}}";
+
+    [Fact]
+    public void Exchanges_the_access_token_and_sends_only_the_session_token_with_data_requests()
+    {
+        using var http = new FakeTransport();
+        http.On("api/v2/authorization/request/", _ => (200, Session("jwt-1", Now.AddHours(8))));
+        http.On("api/v1/entries/sgv.json", _ => (200, Entries((117, Now.AddMinutes(-3), "FortyFiveUp"), (110, Now.AddMinutes(-8), "Flat"))));
+        var client = new NightscoutClient(http, Site, AccessToken, () => Now);
+
+        var reading = client.GetLatestReading();
+
+        Assert.NotNull(reading);
+        Assert.Equal(117, reading.MgDl);
+        Assert.Equal(Trend.FortyFiveUp, reading.Trend);
+        Assert.Equal(7, reading.DeltaMgDl);
+        Assert.Equal(Now.AddMinutes(-3), reading.Time);
+
+        var exchange = http.Requests[0];
+        Assert.Null(exchange.Bearer);
+        Assert.EndsWith("/api/v2/authorization/request/" + AccessToken, exchange.Url.AbsolutePath, StringComparison.Ordinal);
+
+        var data = http.Requests[1];
+        Assert.Equal("jwt-1", data.Bearer);
+        Assert.DoesNotContain(AccessToken, data.Url.AbsoluteUri, StringComparison.Ordinal);
+        Assert.Equal("?count=2", data.Url.Query);
+        Assert.False(client.TokenHasAdminRights);
+    }
+
+    [Fact]
+    public void Reuses_the_session_token_until_it_is_about_to_expire()
+    {
+        var now = Now;
+        using var http = new FakeTransport();
+        var sessions = 0;
+        http.On("api/v2/authorization/request/", _ => (200, Session("jwt-" + ++sessions, now.AddHours(1))));
+        http.On("api/v1/entries/sgv.json", _ => (200, Entries((117, now, "Flat"))));
+        var client = new NightscoutClient(http, Site, AccessToken, () => now);
+
+        client.GetLatestReading();
+        now = now.AddMinutes(30);
+        client.GetLatestReading();
+        Assert.Equal(1, sessions);
+
+        now = now.AddMinutes(26); // within 5 minutes of expiry
+        client.GetLatestReading();
+        Assert.Equal(2, sessions);
+        Assert.Equal("jwt-2", http.Requests[^1].Bearer);
+    }
+
+    [Fact]
+    public void Gets_a_new_session_token_once_when_a_saved_one_is_revoked()
+    {
+        using var http = new FakeTransport();
+        var sessions = 0;
+        var revoked = false;
+        http.On("api/v2/authorization/request/", _ => (200, Session("jwt-" + ++sessions, Now.AddHours(8))));
+        http.On("api/v1/entries/sgv.json", r => revoked && r.Bearer == "jwt-1" ? (401, "{}") : (200, Entries((117, Now, "Flat"))));
+        var client = new NightscoutClient(http, Site, AccessToken, () => Now);
+
+        Assert.NotNull(client.GetLatestReading());
+        revoked = true;
+        Assert.NotNull(client.GetLatestReading());
+        Assert.Equal(2, sessions);
+        Assert.Equal("jwt-2", http.Requests[^1].Bearer);
+    }
+
+    [Fact]
+    public void Does_not_retry_when_a_brand_new_session_token_is_refused()
+    {
+        using var http = new FakeTransport();
+        var sessions = 0;
+        http.On("api/v2/authorization/request/", _ => (200, Session("jwt-" + ++sessions, Now.AddHours(8))));
+        http.On("api/v1/entries/sgv.json", _ => (401, "{}"));
+        var client = new NightscoutClient(http, Site, AccessToken, () => Now);
+
+        var ex = Assert.Throws<NightscoutException>(client.GetLatestReading);
+        Assert.Equal(NightscoutErrorKind.Unauthorized, ex.Kind);
+        Assert.Equal(1, sessions);
+    }
+
+    [Fact]
+    public void Falls_back_to_the_access_token_as_bearer_on_servers_without_the_exchange()
+    {
+        using var http = new FakeTransport();
+        http.On("api/v2/authorization/request/", _ => (404, "Not found"));
+        http.On("api/v1/entries/sgv.json", _ => (200, Entries((117, Now, "Flat"))));
+        var client = new NightscoutClient(http, Site, AccessToken, () => Now);
+
+        client.GetLatestReading();
+        client.GetLatestReading();
+
+        Assert.Equal(AccessToken, http.Requests[1].Bearer);
+        Assert.Equal(3, http.Requests.Count); // the exchange is only tried once
+        Assert.All(http.Requests.Skip(1), r => Assert.DoesNotContain(AccessToken, r.Url.AbsoluteUri, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Sends_no_credentials_when_no_token_is_set()
+    {
+        using var http = new FakeTransport();
+        http.On("api/v1/entries/sgv.json", _ => (200, Entries((117, Now, "Flat"))));
+        var client = new NightscoutClient(http, Site, accessToken: "  ", () => Now);
+
+        client.GetLatestReading();
+
+        var only = Assert.Single(http.Requests);
+        Assert.Null(only.Bearer);
+    }
+
+    [Fact]
+    public void Flags_tokens_with_admin_rights()
+    {
+        using var http = new FakeTransport();
+        http.On("api/v2/authorization/request/", _ => (200, Session("jwt", Now.AddHours(8), permission: "*")));
+        http.On("api/v1/entries/sgv.json", _ => (200, Entries((117, Now, "Flat"))));
+        var client = new NightscoutClient(http, Site, AccessToken, () => Now);
+
+        client.GetLatestReading();
+
+        Assert.True(client.TokenHasAdminRights);
+    }
+
+    [Theory]
+    [InlineData(401, NightscoutErrorKind.Unauthorized)]
+    [InlineData(403, NightscoutErrorKind.Unauthorized)]
+    [InlineData(404, NightscoutErrorKind.NotFound)]
+    [InlineData(500, NightscoutErrorKind.Server)]
+    [InlineData(301, NightscoutErrorKind.Protocol)]
+    [InlineData(302, NightscoutErrorKind.Protocol)]
+    public void Maps_http_errors(int status, NightscoutErrorKind kind)
+    {
+        using var http = new FakeTransport();
+        http.On("api/v1/entries/sgv.json", _ => (status, ""));
+        var client = new NightscoutClient(http, Site, null, () => Now);
+
+        var ex = Assert.Throws<NightscoutException>(client.GetLatestReading);
+        Assert.Equal(kind, ex.Kind);
+    }
+
+    [Fact]
+    public void Network_failures_become_nightscout_errors_without_secrets()
+    {
+        using var http = new FakeTransport();
+        http.On("api/v2/authorization/request/", _ => throw new HttpTransportException("the connection timed out"));
+        var client = new NightscoutClient(http, Site, AccessToken, () => Now);
+
+        var ex = Assert.Throws<NightscoutException>(client.GetLatestReading);
+        Assert.Equal(NightscoutErrorKind.Network, ex.Kind);
+        Assert.Contains("timed out", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(AccessToken, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{\"sgv\":5}")] // an object, not a list
+    [InlineData("null")]
+    public void Rejects_malformed_responses(string body)
+    {
+        using var http = new FakeTransport();
+        http.On("api/v1/entries/sgv.json", _ => (200, body));
+        var client = new NightscoutClient(http, Site, null, () => Now);
+
+        var ex = Assert.Throws<NightscoutException>(client.GetLatestReading);
+        Assert.Equal(NightscoutErrorKind.Protocol, ex.Kind);
+    }
+
+    [Fact]
+    public void Rejects_deeply_nested_json()
+    {
+        var nested = "[" + new string('[', 5000) + new string(']', 5000) + "]";
+        using var http = new FakeTransport();
+        http.On("api/v1/entries/sgv.json", _ => (200, nested));
+        var client = new NightscoutClient(http, Site, null, () => Now);
+
+        var ex = Assert.Throws<NightscoutException>(client.GetLatestReading);
+        Assert.Equal(NightscoutErrorKind.Protocol, ex.Kind);
+    }
+
+    [Fact]
+    public void Returns_null_when_there_are_no_usable_entries()
+    {
+        using var http = new FakeTransport();
+        http.On("api/v1/entries/sgv.json", _ => (200, "[{\"sgv\":0,\"date\":1},{\"direction\":\"Flat\"}]"));
+        var client = new NightscoutClient(http, Site, null, () => Now);
+
+        Assert.Null(client.GetLatestReading());
+    }
+
+    [Fact]
+    public void Leaves_out_the_delta_when_readings_are_far_apart()
+    {
+        using var http = new FakeTransport();
+        http.On("api/v1/entries/sgv.json", _ => (200, Entries((117, Now, "Flat"), (100, Now.AddMinutes(-40), "Flat"))));
+        var client = new NightscoutClient(http, Site, null, () => Now);
+
+        Assert.Null(client.GetLatestReading()!.DeltaMgDl);
+    }
+
+    [Fact]
+    public void Uses_the_newest_entry_even_if_the_server_sends_them_out_of_order()
+    {
+        using var http = new FakeTransport();
+        http.On("api/v1/entries/sgv.json", _ => (200, Entries((100, Now.AddMinutes(-5), "Flat"), (110, Now, "SingleUp"))));
+        var client = new NightscoutClient(http, Site, null, () => Now);
+
+        var reading = client.GetLatestReading()!;
+        Assert.Equal(110, reading.MgDl);
+        Assert.Equal(10, reading.DeltaMgDl);
+    }
+
+    private sealed record Request(Uri Url, string? Bearer);
+
+    private sealed class FakeTransport : IHttpTransport
+    {
+        private readonly List<(string Path, Func<Request, (int Status, string Body)> Respond)> routes = [];
+
+        public List<Request> Requests { get; } = [];
+
+        public void On(string pathContains, Func<Request, (int Status, string Body)> respond) => this.routes.Add((pathContains, respond));
+
+        public HttpResult Fetch(Uri url, string? bearerToken)
+        {
+            var request = new Request(url, bearerToken);
+            this.Requests.Add(request);
+            var route = this.routes.FirstOrDefault(r => url.AbsolutePath.Contains(r.Path, StringComparison.Ordinal));
+            if (route.Respond is null)
+            {
+                return new HttpResult(404, []);
+            }
+            var (status, body) = route.Respond(request);
+            return new HttpResult(status, Encoding.UTF8.GetBytes(body));
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+}

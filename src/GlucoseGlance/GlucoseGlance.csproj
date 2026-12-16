@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Windows app: floating window, tray icon and settings window, written directly
+       against Win32 (no UI framework) and published as a single native exe. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyTitle>GlucoseGlance</AssemblyTitle>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+
+    <!-- Native AOT: compiled ahead of time to one native exe. Starts instantly, needs no
+         .NET runtime installed and uses far less memory than a JIT-compiled app. -->
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <EventSourceSupport>false</EventSourceSupport>
+    <MetricsSupport>false</MetricsSupport>
+    <DebuggerSupport>false</DebuggerSupport>
+    <StackTraceSupport>true</StackTraceSupport>
+
+    <!-- A small, single-threaded app doesn't need a background GC thread -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GlucoseGlance.Core\GlucoseGlance.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Fonts\MonaspaceNeonFrozen-SemiBold.ttf" LogicalName="GlucoseGlance.Fonts.MonaspaceNeon.ttf" />
+    <None Include="Fonts\OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="Licenses\Monaspace-OFL.txt" />
+    <None Include="..\..\LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="Licenses\LICENSE.txt" />
+  </ItemGroup>
+
+</Project>

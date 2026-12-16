@@ -1,0 +1,60 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Read-only token: this workflow never writes to the repository
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      # Actions are pinned to full commit SHAs so a moved tag can't change what runs
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # Lock files are enforced in CI (RestoreLockedMode), and NuGetAudit fails the build on known vulnerabilities
+      - name: Restore
+        run: dotnet restore GlucoseGlance.slnx
+
+      - name: Build
+        run: dotnet build GlucoseGlance.slnx --no-restore -c Release
+
+      - name: Test
+        run: dotnet test --solution GlucoseGlance.slnx --no-build -c Release
+
+      - name: Publish native exe (Native AOT)
+        run: dotnet publish src/GlucoseGlance -c Release -r win-x64 -o publish
+
+      - name: Report size and hash
+        shell: pwsh
+        run: |
+          $exe = Get-Item publish/GlucoseGlance.exe
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          "| File | Size | SHA-256 |`n|---|---|---|`n| GlucoseGlance.exe | {0:N2} MB | ``{1}`` |" -f ($exe.Length / 1MB), $hash >> $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: GlucoseGlance-win-x64
+          path: |
+            publish/GlucoseGlance.exe
+            publish/Licenses/
+          if-no-files-found: error

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Glucose logic, the Nightscout client and settings storage.
+       No UI and no third-party packages, so it can be tested on its own. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- Lock the packages for the native win-x64 publish too (CI restores in locked mode) -->
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <RootNamespace>GlucoseGlance</RootNamespace>
+    <IsTrimmable>true</IsTrimmable>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GlucoseGlance.Tests" />
+  </ItemGroup>
+
+</Project>

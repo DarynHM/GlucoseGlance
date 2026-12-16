@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GlucoseGlance.Core/GlucoseGlance.Core.csproj" />
+    <Project Path="src/GlucoseGlance/GlucoseGlance.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/GlucoseGlance.Tests/GlucoseGlance.Tests.csproj" />
+  </Folder>
+</Solution>

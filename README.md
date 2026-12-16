@@ -3,7 +3,7 @@
 A tiny always-on-top box for Windows that shows your current glucose from
 [Nightscout](https://nightscout.github.io/): the value and a trend arrow, coloured by range.
 
-![GlucoseGlance showing 6,5 and a rising arrow](docs/screenshot.png)
+![GlucoseGlance showing 6.5 and a rising arrow](docs/screenshot.png)
 
 It is a from-scratch rewrite of [FloatingGlucose](https://github.com/dabear/FloatingGlucose),
 built to use as few resources as possible and to handle your Nightscout access safely.
@@ -13,8 +13,10 @@ built to use as few resources as possible and to handle your Nightscout access s
 
 ## Features
 
-- Value and trend arrow (⇈ ↑ ↗ → ↘ ↓ ⇊) in Monaspace Neon, coloured green, yellow or red by
-  your own limits, in mmol/L or mg/dL.
+- Value and trend arrow (⇈ ↑ ↗ → ↘ ↓ ⇊), coloured green, yellow or red by your own limits,
+  in mmol/L or mg/dL. Decimals always use a dot (6.5), whatever your Windows region settings.
+- Your choice of font: the built-in Monaspace Neon, any font installed on your PC, or your own
+  `.ttf`, `.otf` or `.ttc` file, optionally in bold. The box resizes to fit.
 - Old readings are never shown as current: after 15 minutes (you can change this) the box shows
   **Stale**, and after 30 it turns red.
 - Hover the tray icon for details: value, change since the last reading and age.

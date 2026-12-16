@@ -190,3 +190,32 @@ internal struct PointF
         this.Y = y;
     }
 }
+
+/// <summary>The classic open-file dialog's parameters (comdlg32).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct OPENFILENAMEW
+{
+    public uint LStructSize;
+    public nint HwndOwner;
+    public nint HInstance;
+    public char* LpstrFilter;
+    public char* LpstrCustomFilter;
+    public uint NMaxCustFilter;
+    public uint NFilterIndex;
+    public char* LpstrFile;
+    public uint NMaxFile;
+    public char* LpstrFileTitle;
+    public uint NMaxFileTitle;
+    public char* LpstrInitialDir;
+    public char* LpstrTitle;
+    public uint Flags;
+    public ushort NFileOffset;
+    public ushort NFileExtension;
+    public char* LpstrDefExt;
+    public nint LCustData;
+    public nint LpfnHook;
+    public char* LpTemplateName;
+    public void* PvReserved;
+    public uint DwReserved;
+    public uint FlagsEx;
+}

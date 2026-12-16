@@ -10,6 +10,9 @@ internal static class AppInfo
         typeof(AppInfo).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
         ?? "0.0.0";
 
+    /// <summary>How numbers are shown and read: always with "." for decimals (6.5), whatever the Windows region uses.</summary>
+    public static System.Globalization.CultureInfo Numbers => System.Globalization.CultureInfo.InvariantCulture;
+
     /// <summary>%LOCALAPPDATA%\GlucoseGlance, for the error log.</summary>
     public static string LocalDataDirectory { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Name);

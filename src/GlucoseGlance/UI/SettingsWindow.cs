@@ -35,7 +35,8 @@ internal sealed unsafe class SettingsWindow : NativeWindow
     private readonly Action<Uri, string?, Action<string>> onTest;
     private readonly Action onClosed;
     private readonly List<Row> rows = [];
-    private readonly IFormatProvider culture = CultureInfo.CurrentCulture;
+    // Numbers always use "." for decimals, whatever the Windows region settings say
+    private readonly IFormatProvider culture = AppInfo.Numbers;
 
     private nint font;
     private uint dpi = 96;
@@ -46,16 +47,22 @@ internal sealed unsafe class SettingsWindow : NativeWindow
     private nint url, token, forgetToken, test, testResult, units;
     private nint urgentHigh, high, low, urgentLow, staleWarning, staleUrgent, refresh, size, opacity;
     private nint alwaysOnTop, clickThrough, lockPosition, startWithWindows, soundAlarms, save, cancel;
+    private nint fontList, fontFile, browseFont, boldFont;
+
+    private const string BuiltInFontLabel = "Monaspace Neon (built in)";
+    private readonly IReadOnlyList<string> fontNames;
 
     public SettingsWindow(
         AppSettings settings,
         bool hasSavedToken,
+        IReadOnlyList<string> installedFonts,
         Action<SettingsResult> onSave,
         Action<Uri, string?, Action<string>> onTest,
         Action onClosed)
     {
         this.original = settings.Clone();
         this.hadToken = hasSavedToken;
+        this.fontNames = installedFonts;
         this.startWithWindowsInitially = StartupRegistration.IsEnabled();
         this.onSave = onSave;
         this.onTest = onTest;
@@ -144,6 +151,22 @@ internal sealed unsafe class SettingsWindow : NativeWindow
         this.size = this.AddRow($"Size ({AppSettings.MinScale.ToString(this.culture)} to {AppSettings.MaxScale.ToString(this.culture)})", this.Edit(0), NumberWidth);
         this.opacity = this.AddRow("Opacity (30 to 100 %)", this.Edit(ES_NUMBER), NumberWidth);
 
+        this.fontList = this.Control("COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 0);
+        SendMessageString(this.fontList, CB_ADDSTRING, 0, BuiltInFontLabel);
+        foreach (var name in this.fontNames)
+        {
+            SendMessageString(this.fontList, CB_ADDSTRING, 0, name);
+        }
+        this.AddRow("Font", this.fontList, FieldWidth);
+
+        this.fontFile = this.Edit(0);
+        SendMessageW(this.fontFile, EM_LIMITTEXT, 1024, 0);
+        SendMessageString(this.fontFile, EM_SETCUEBANNER, 1, "Optional .ttf, .otf or .ttc file");
+        this.browseFont = this.Button("Browse...", BS_PUSHBUTTON);
+        var fileLabel = this.Control("STATIC", "Or your own font file", SS_LEFT | SS_NOPREFIX, 0);
+        this.rows.Add(new Row(fileLabel, this.fontFile, FieldWidth - 100, Extra: this.browseFont, ExtraWidth: 92));
+        this.boldFont = this.AddCheck("Bold text");
+
         this.alwaysOnTop = this.AddCheck("Always show on top of other windows");
         this.clickThrough = this.AddCheck("Click-through (reach the menu from the tray icon)");
         this.lockPosition = this.AddCheck("Lock position and size");
@@ -171,6 +194,12 @@ internal sealed unsafe class SettingsWindow : NativeWindow
         SetCheck(this.lockPosition, s.LockPosition);
         SetCheck(this.startWithWindows, this.startWithWindowsInitially);
         SetCheck(this.soundAlarms, s.SoundAlarms);
+
+        // An uninstalled font isn't in the list: show the built-in one, which is what's in use
+        var fontIndex = s.FontName.Length == 0 ? 0 : (int)SendMessageString(this.fontList, CB_FINDSTRINGEXACT, -1, s.FontName);
+        SendMessageW(this.fontList, CB_SETCURSEL, Math.Max(0, fontIndex), 0);
+        SetWindowTextW(this.fontFile, s.FontFile);
+        SetCheck(this.boldFont, s.BoldFont);
     }
 
     private void ShowThresholds(RangeThresholds t, GlucoseUnit unit)
@@ -205,6 +234,13 @@ internal sealed unsafe class SettingsWindow : NativeWindow
             SetWindowTextW(this.token, "");
             SendMessageString(this.token, EM_SETCUEBANNER, 1, "Will be removed when you save");
             EnableWindow(this.forgetToken, false);
+        }
+        else if (notification == BN_CLICKED && control == IdOf(this.browseFont))
+        {
+            if (this.BrowseForFont(GetWindowText(this.fontFile).Trim()) is { } chosen)
+            {
+                SetWindowTextW(this.fontFile, chosen);
+            }
         }
         else if (notification == CBN_SELCHANGE && control == IdOf(this.units))
         {
@@ -285,6 +321,25 @@ internal sealed unsafe class SettingsWindow : NativeWindow
         updated.LockPosition = GetCheck(this.lockPosition);
         updated.SoundAlarms = GetCheck(this.soundAlarms);
 
+        var fontIndex = (int)SendMessageW(this.fontList, CB_GETCURSEL, 0, 0);
+        updated.FontName = fontIndex > 0 && fontIndex <= this.fontNames.Count ? this.fontNames[fontIndex - 1] : "";
+        var file = GetWindowText(this.fontFile).Trim();
+        if (file.Length > 0)
+        {
+            if (!FontRules.IsAllowedFile(file, out var fontError))
+            {
+                this.Fail(this.fontFile, fontError);
+                return;
+            }
+            if (!File.Exists(file))
+            {
+                this.Fail(this.fontFile, "That font file doesn't exist.");
+                return;
+            }
+        }
+        updated.FontFile = file;
+        updated.BoldFont = GetCheck(this.boldFont);
+
         var typed = GetWindowText(this.token).Trim();
         this.onSave(new SettingsResult(
             updated.Normalize(),
@@ -294,6 +349,37 @@ internal sealed unsafe class SettingsWindow : NativeWindow
         this.Dispose();
     }
 
+    /// <summary>Shows the standard Open dialog for font files; returns the chosen path or null.</summary>
+    private string? BrowseForFont(string current)
+    {
+        const string Filter = "Fonts (*.ttf, *.otf, *.ttc)\0*.ttf;*.otf;*.ttc\0\0";
+        const string Title = "Choose a font file";
+        var buffer = new char[1025];
+        if (current.Length < buffer.Length)
+        {
+            current.CopyTo(buffer); // opens in the current file's folder
+        }
+        fixed (char* file = buffer)
+        fixed (char* filter = Filter)
+        fixed (char* title = Title)
+        {
+            var parameters = new OPENFILENAMEW
+            {
+                LStructSize = (uint)sizeof(OPENFILENAMEW),
+                HwndOwner = this.Handle,
+                LpstrFilter = filter,
+                NFilterIndex = 1,
+                LpstrFile = file,
+                NMaxFile = (uint)buffer.Length,
+                LpstrTitle = title,
+                Flags = Comdlg32.OFN_EXPLORER | Comdlg32.OFN_FILEMUSTEXIST | Comdlg32.OFN_PATHMUSTEXIST |
+                    Comdlg32.OFN_HIDEREADONLY | Comdlg32.OFN_NOCHANGEDIR | Comdlg32.OFN_DONTADDTORECENT |
+                    Comdlg32.OFN_NONETWORKBUTTON,
+            };
+            return Comdlg32.GetOpenFileNameW(ref parameters) ? new string(file) : null;
+        }
+    }
+
     private bool TryReadThresholds(GlucoseUnit unit, out RangeThresholds thresholds, out nint badControl)
     {
         thresholds = RangeThresholds.Default;
@@ -301,7 +387,7 @@ internal sealed unsafe class SettingsWindow : NativeWindow
         nint[] fields = [this.urgentLow, this.low, this.high, this.urgentHigh];
         for (var i = 0; i < fields.Length; i++)
         {
-            if (!double.TryParse(GetWindowText(fields[i]), NumberStyles.Float, this.culture, out var value) || !double.IsFinite(value))
+            if (!double.TryParse(ReadNumber(fields[i]), NumberStyles.Float, this.culture, out var value) || !double.IsFinite(value))
             {
                 badControl = fields[i];
                 return false;
@@ -325,7 +411,7 @@ internal sealed unsafe class SettingsWindow : NativeWindow
 
     private bool TryReadDouble(nint control, double min, double max, out double value)
     {
-        if (double.TryParse(GetWindowText(control), NumberStyles.Float, this.culture, out value) && value >= min && value <= max)
+        if (double.TryParse(ReadNumber(control), NumberStyles.Float, this.culture, out value) && value >= min && value <= max)
         {
             return true;
         }
@@ -395,7 +481,7 @@ internal sealed unsafe class SettingsWindow : NativeWindow
             }
             var x = row.FullWidth ? Margin : fieldX;
             // a drop-down list needs room for its list below the box
-            var height = row.Field == this.units ? 120 : row.Height;
+            var height = row.Field == this.units ? 120 : row.Field == this.fontList ? 320 : row.Height;
             this.Place(row.Field, x, y, row.FieldWidth, height, S);
             if (row.Extra != 0)
             {
@@ -433,6 +519,9 @@ internal sealed unsafe class SettingsWindow : NativeWindow
         SetWindowPos(control, 0, scale(x), scale(y), scale(width), scale(height), SWP_NOZORDER | SWP_NOACTIVATE);
         SendMessageW(control, WM_SETFONT, this.font, 1);
     }
+
+    /// <summary>A number typed in a box; a "," is accepted as the decimal point too.</summary>
+    private static string ReadNumber(nint control) => GetWindowText(control).Trim().Replace(',', '.');
 
     private static void SetCheck(nint control, bool value) => SendMessageW(control, BM_SETCHECK, value ? 1 : 0, 0);
 

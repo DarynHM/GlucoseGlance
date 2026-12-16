@@ -116,6 +116,7 @@ internal static partial class User32
     public const uint CB_ADDSTRING = 0x0143;
     public const uint CB_GETCURSEL = 0x0147;
     public const uint CB_SETCURSEL = 0x014E;
+    public const uint CB_FINDSTRINGEXACT = 0x0158;
     public const uint EM_SETCUEBANNER = 0x1501;
     public const uint EM_LIMITTEXT = 0x00C5;
     public const int BN_CLICKED = 0;
@@ -414,4 +415,19 @@ internal static partial class Advapi32
 
     [LibraryImport("advapi32.dll")]
     public static partial void CredFree(nint buffer);
+}
+
+internal static partial class Comdlg32
+{
+    public const uint OFN_HIDEREADONLY = 0x00000004;
+    public const uint OFN_NOCHANGEDIR = 0x00000008;
+    public const uint OFN_PATHMUSTEXIST = 0x00000800;
+    public const uint OFN_FILEMUSTEXIST = 0x00001000;
+    public const uint OFN_NONETWORKBUTTON = 0x00020000;
+    public const uint OFN_EXPLORER = 0x00080000;
+    public const uint OFN_DONTADDTORECENT = 0x02000000;
+
+    [LibraryImport("comdlg32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetOpenFileNameW(ref OPENFILENAMEW parameters);
 }

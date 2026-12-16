@@ -61,6 +61,21 @@ replaces, and how GlucoseGlance handles each part.
   can't leave a half-written file. A damaged file is ignored and defaults are used.
 - One copy per Windows session (a named mutex in the session's local namespace).
 
+### Your own font files
+
+Font files are complex binary formats, and font parsers have had security bugs, so a font file
+is treated like any other untrusted input:
+
+- Only local `.ttf`, `.otf` and `.ttc` files, by full path. Files on network shares (`\\server\...`)
+  and mapped network drives are refused: opening them would make Windows sign in to that server
+  with your Windows credentials. Device paths (`\\?\`, `\\.\`) are refused too.
+- At most 48 MB. The file is read into memory once and closed, so it isn't kept locked, and is
+  re-read only when the font settings change.
+- If a file isn't a usable font, or has no digits, the built-in font is shown instead and the
+  reason is shown or logged.
+- The font is parsed in the app's own process, running as you, without admin rights. As with
+  installing a font, only use font files from sources you trust.
+
 ### Build and supply chain
 
 - CI runs on GitHub-hosted Windows runners with a read-only token.

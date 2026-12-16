@@ -1,4 +1,3 @@
-using System.Globalization;
 using GlucoseGlance.Glucose;
 using GlucoseGlance.Nightscout;
 using GlucoseGlance.Settings;
@@ -51,6 +50,7 @@ internal sealed unsafe class GlanceApp : IDisposable
     {
         EnableEfficiencyMode();
         this.settings = this.store.Load();
+        this.ApplyFont();
 
         this.window = new GlanceWindow(this.renderer, this.settings)
         {
@@ -221,7 +221,7 @@ internal sealed unsafe class GlanceApp : IDisposable
     {
         var state = this.client is null
             ? DisplayState.NotConfigured
-            : DisplayStateBuilder.Build(this.latest, this.lastError, this.settings.DisplayOptions, DateTimeOffset.UtcNow, CultureInfo.CurrentCulture);
+            : DisplayStateBuilder.Build(this.latest, this.lastError, this.settings.DisplayOptions, DateTimeOffset.UtcNow, AppInfo.Numbers);
 
         this.window?.Show(state);
         this.tray?.Update(Palette.ForTone(state.Tone), state.Tooltip);
@@ -323,6 +323,7 @@ internal sealed unsafe class GlanceApp : IDisposable
         this.settingsWindow = new SettingsWindow(
             this.settings,
             hasToken,
+            Renderer.InstalledFontNames(), // read only while the window is open
             this.ApplySettings,
             this.TestConnection,
             () => this.settingsWindow = null);
@@ -364,6 +365,9 @@ internal sealed unsafe class GlanceApp : IDisposable
         }
 
         var urlChanged = result.Settings.NightscoutUrl != this.settings.NightscoutUrl;
+        var fontChanged = result.Settings.FontName != this.settings.FontName ||
+            result.Settings.FontFile != this.settings.FontFile ||
+            result.Settings.BoldFont != this.settings.BoldFont;
         result.Settings.WindowX = this.settings.WindowX;
         result.Settings.WindowY = this.settings.WindowY;
         this.settings = result.Settings;
@@ -373,10 +377,25 @@ internal sealed unsafe class GlanceApp : IDisposable
         {
             this.CreateClient();
         }
+        if (fontChanged && this.ApplyFont() is { } problem)
+        {
+            MessageBoxW(0, "That font can't be used, so the built-in font is shown instead.\n\n" + problem, AppInfo.Name, MB_OK | MB_ICONWARNING);
+        }
         this.window!.ApplyOptions(this.settings);
         this.StartTimers();
         this.UpdateDisplay(fromRefresh: false);
         this.RequestRefresh();
+    }
+
+    /// <summary>Switches to the chosen font; returns (and logs) why it couldn't be used, if so.</summary>
+    private string? ApplyFont()
+    {
+        var problem = this.renderer.SetFont(this.settings.FontName, this.settings.FontFile, this.settings.BoldFont);
+        if (problem is not null)
+        {
+            Log.Error("loading the display font", new InvalidOperationException(problem));
+        }
+        return problem;
     }
 
     private void TestConnection(Uri site, string? typedToken, Action<string> done)
@@ -403,7 +422,7 @@ internal sealed unsafe class GlanceApp : IDisposable
                 var reading = test.GetLatestReading();
                 message = reading is null
                     ? "Connected, but Nightscout has no readings yet."
-                    : "Connected. Latest: " + DisplayStateBuilder.Build(reading, null, options, DateTimeOffset.UtcNow, CultureInfo.CurrentCulture).Tooltip;
+                    : "Connected. Latest: " + DisplayStateBuilder.Build(reading, null, options, DateTimeOffset.UtcNow, AppInfo.Numbers).Tooltip;
                 if (test.TokenHasAdminRights)
                 {
                     message += "\nThis token has admin rights. For safety, create one with only the \"readable\" role.";

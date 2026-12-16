@@ -45,6 +45,14 @@ public sealed class AppSettings
 
     public bool SoundAlarms { get; set; } = true;
 
+    /// <summary>An installed font family for the display; empty for the built-in Monaspace Neon.</summary>
+    public string FontName { get; set; } = "";
+
+    /// <summary>A font file to use instead; overrides <see cref="FontName"/> when set.</summary>
+    public string FontFile { get; set; } = "";
+
+    public bool BoldFont { get; set; }
+
     /// <summary>Last window position in screen pixels; null until the window is first moved.</summary>
     public int? WindowX { get; set; }
 
@@ -78,6 +86,16 @@ public sealed class AppSettings
         this.RefreshSeconds = Math.Clamp(this.RefreshSeconds, MinRefreshSeconds, MaxRefreshSeconds);
         this.Scale = double.IsFinite(this.Scale) ? Math.Clamp(this.Scale, MinScale, MaxScale) : 1.0;
         this.OpacityPercent = Math.Clamp(this.OpacityPercent, MinOpacityPercent, 100);
+        this.FontName = (this.FontName ?? "").Trim();
+        if (!FontRules.IsValidName(this.FontName))
+        {
+            this.FontName = "";
+        }
+        this.FontFile = (this.FontFile ?? "").Trim();
+        if (this.FontFile.Length > 0 && !FontRules.IsAllowedFile(this.FontFile, out _))
+        {
+            this.FontFile = "";
+        }
         return this;
     }
 }

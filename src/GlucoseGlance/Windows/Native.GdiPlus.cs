@@ -16,6 +16,9 @@ internal static unsafe partial class GdiPlus
     public const int MatrixOrderPrepend = 0;
     public const int FontStyleRegular = 0;
     public const int FontStyleBold = 1;
+    public const int FontStyleItalic = 2;
+    public const int FontStyleBoldItalic = 3;
+    public const int LF_FACESIZE = 32;
 
     public static void Check(int status, string function)
     {
@@ -43,8 +46,22 @@ internal static unsafe partial class GdiPlus
     [LibraryImport(Dll)]
     public static partial int GdipGetFontCollectionFamilyList(nint collection, int numSought, nint* families, out int numFound);
 
+    [LibraryImport(Dll)]
+    public static partial int GdipDeletePrivateFontCollection(ref nint collection);
+
+    /// <summary>The fonts installed on this PC. Owned by GDI+: never delete it.</summary>
+    [LibraryImport(Dll)]
+    public static partial int GdipNewInstalledFontCollection(out nint collection);
+
     [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf16)]
     public static partial int GdipCreateFontFamilyFromName(string name, nint collection, out nint family);
+
+    [LibraryImport(Dll)]
+    public static partial int GdipDeleteFontFamily(nint family);
+
+    /// <summary>Writes the family name (at most LF_FACESIZE chars, including the terminator) into name.</summary>
+    [LibraryImport(Dll)]
+    public static partial int GdipGetFamilyName(nint family, char* name, ushort language);
 
     [LibraryImport(Dll)]
     public static partial int GdipIsStyleAvailable(nint family, int style, out int available);

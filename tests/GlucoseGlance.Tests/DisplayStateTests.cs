@@ -71,6 +71,56 @@ public class DisplayStateTests
     }
 
     [Fact]
+    public void Shows_no_details_or_graph_unless_asked()
+    {
+        var state = DisplayStateBuilder.Build(Reading(117, 3), null, Options, Now, CultureInfo.InvariantCulture, [new(Now, 117)]);
+        Assert.Equal("", state.Details);
+        Assert.Null(state.Graph);
+    }
+
+    [Theory]
+    [InlineData(true, false, "+0.3")]
+    [InlineData(false, true, "3 min")]
+    [InlineData(true, true, "+0.3 · 3 min")]
+    public void Shows_the_chosen_details(bool delta, bool age, string expected)
+    {
+        var options = Options with { ShowDelta = delta, ShowAge = age };
+        var state = DisplayStateBuilder.Build(Reading(117, 3, delta: 5.4), null, options, Now, CultureInfo.InvariantCulture);
+        Assert.Equal(expected, state.Details);
+    }
+
+    [Fact]
+    public void Stale_readings_show_their_age_but_not_their_change()
+    {
+        var options = Options with { ShowDelta = true, ShowAge = true };
+        var state = DisplayStateBuilder.Build(Reading(117, 42, delta: 5.4), null, options, Now, CultureInfo.InvariantCulture);
+        Assert.Equal("Stale", state.Text);
+        Assert.Equal("42 min", state.Details);
+    }
+
+    [Fact]
+    public void The_graph_holds_only_readings_inside_its_window()
+    {
+        var options = Options with { GraphHours = 1 };
+        GlucosePoint[] history = [new(Now.AddMinutes(-90), 100), new(Now.AddMinutes(-30), 110), new(Now.AddMinutes(-5), 117)];
+
+        var state = DisplayStateBuilder.Build(Reading(117, 5), null, options, Now, CultureInfo.InvariantCulture, history);
+
+        Assert.NotNull(state.Graph);
+        Assert.Equal([110.0, 117.0], state.Graph.Points.Select(p => p.MgDl));
+        Assert.Equal(Now.AddHours(-1), state.Graph.From);
+        Assert.Equal(Now, state.Graph.To);
+    }
+
+    [Theory]
+    [InlineData(30, "now")]
+    [InlineData(4 * 60, "4 min")]
+    [InlineData(65 * 60, "1 h 5 min")]
+    [InlineData(72 * 3600, "3 d")]
+    public void Short_ages(int seconds, string expected) =>
+        Assert.Equal(expected, GlucoseFormat.ShortAge(TimeSpan.FromSeconds(seconds)));
+
+    [Fact]
     public void A_reading_from_the_future_counts_as_just_now()
     {
         var state = Build(Reading(117, -2));

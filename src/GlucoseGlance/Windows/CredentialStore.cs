@@ -10,7 +10,7 @@ namespace GlucoseGlance.Windows;
 /// </summary>
 internal static unsafe class CredentialStore
 {
-    private const string Target = "GlucoseGlance/Nightscout";
+    private static readonly string Target = AppInfo.DataName + "/Nightscout";
     private const string UserName = "GlucoseGlance";
     private const int MaxTokenChars = 1024;
 

@@ -1,24 +1,31 @@
+using GlucoseGlance.Glucose;
+using GlucoseGlance.Settings;
 using GlucoseGlance.Windows;
 using static GlucoseGlance.Windows.Shell32;
 
 namespace GlucoseGlance.UI;
 
-/// <summary>The notification area icon: a coloured dot with the reading in its tooltip.</summary>
+/// <summary>
+/// The notification area icon: the trend arrow, the value or a dot (as chosen in Settings), in
+/// the reading's colour, with the details in its tooltip.
+/// </summary>
 internal sealed unsafe class TrayIcon : IDisposable
 {
     public const uint CallbackMessage = User32.WM_APP + 1;
     private const int SM_CXSMICON = 49;
 
     private readonly nint hwnd;
+    private readonly Renderer renderer;
     private nint icon;
-    private uint color;
+    private string iconKey = "";
     private string tooltip = AppInfo.Name;
 
-    public TrayIcon(nint hwnd, uint color)
+    public TrayIcon(nint hwnd, Renderer renderer, DisplayState state, TrayIconStyle style)
     {
         this.hwnd = hwnd;
-        this.color = color;
-        this.icon = CreateIcon(color);
+        this.renderer = renderer;
+        this.tooltip = state.Tooltip;
+        this.icon = this.CreateIcon(state, style, out this.iconKey);
         this.Add();
     }
 
@@ -31,21 +38,22 @@ internal sealed unsafe class TrayIcon : IDisposable
         Shell_NotifyIconW(NIM_SETVERSION, data);
     }
 
-    public void Update(uint newColor, string newTooltip)
+    /// <summary>Redraws the icon only when what it shows has changed, and updates the tooltip.</summary>
+    public void Update(DisplayState state, TrayIconStyle style)
     {
-        if (newColor != this.color)
+        var key = KeyFor(state, style, this.renderer.FontVersion);
+        if (key != this.iconKey)
         {
             var previous = this.icon;
-            this.icon = CreateIcon(newColor);
-            this.color = newColor;
-            this.tooltip = newTooltip;
+            this.icon = this.CreateIcon(state, style, out this.iconKey);
+            this.tooltip = state.Tooltip;
             Shell_NotifyIconW(NIM_MODIFY, this.Data(NIF_ICON | NIF_TIP | NIF_SHOWTIP));
             User32.DestroyIcon(previous); // only after the shell has the new one
             return;
         }
-        if (newTooltip != this.tooltip)
+        if (state.Tooltip != this.tooltip)
         {
-            this.tooltip = newTooltip;
+            this.tooltip = state.Tooltip;
             Shell_NotifyIconW(NIM_MODIFY, this.Data(NIF_TIP | NIF_SHOWTIP));
         }
     }
@@ -58,6 +66,20 @@ internal sealed unsafe class TrayIcon : IDisposable
             User32.DestroyIcon(this.icon);
             this.icon = 0;
         }
+    }
+
+    private static string KeyFor(DisplayState state, TrayIconStyle style, int fontVersion) => style switch
+    {
+        TrayIconStyle.Value => $"{style}|{state.Tone}|{state.Text}|{fontVersion}",
+        TrayIconStyle.Arrow => $"{style}|{state.Tone}|{state.Trend}",
+        _ => $"{style}|{state.Tone}",
+    };
+
+    private nint CreateIcon(DisplayState state, TrayIconStyle style, out string key)
+    {
+        key = KeyFor(state, style, this.renderer.FontVersion);
+        var size = User32.GetSystemMetricsForDpi(SM_CXSMICON, User32.GetDpiForSystem());
+        return this.renderer.CreateTrayIcon(style, state, Math.Max(16, size));
     }
 
     private NOTIFYICONDATAW Data(uint flags)
@@ -75,11 +97,5 @@ internal sealed unsafe class TrayIcon : IDisposable
         tip.AsSpan().CopyTo(new Span<char>(data.SzTip, 127));
         data.SzTip[tip.Length] = '\0';
         return data;
-    }
-
-    private static nint CreateIcon(uint color)
-    {
-        var size = User32.GetSystemMetricsForDpi(SM_CXSMICON, User32.GetDpiForSystem());
-        return Renderer.CreateDotIcon(color, Math.Max(16, size));
     }
 }

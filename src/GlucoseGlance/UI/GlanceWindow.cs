@@ -15,9 +15,9 @@ internal sealed unsafe class GlanceWindow : NativeWindow
 
     private readonly Renderer renderer;
     private DisplayLayout? layout;
-    private string text = "N/A";
-    private Trend trend = Trend.Unknown;
+    private DisplayState state = DisplayState.NotConfigured;
     private uint color = Palette.Neutral;
+    private int cornerPercent;
     private double scale;
     private byte opacity;
     private bool locked;
@@ -33,6 +33,7 @@ internal sealed unsafe class GlanceWindow : NativeWindow
         this.renderer = renderer;
         this.scale = settings.Scale;
         this.opacity = ToAlpha(settings.OpacityPercent);
+        this.cornerPercent = settings.CornerRadiusPercent;
         this.locked = settings.LockPosition;
 
         RegisterClass(ClassName);
@@ -43,9 +44,9 @@ internal sealed unsafe class GlanceWindow : NativeWindow
         this.CreateHandle(ClassName, AppInfo.Name, WS_POPUP, exStyle, saved?.X ?? 0, saved?.Y ?? 0, 1, 1);
         this.dpi = Math.Max(96u, GetDpiForWindow(this.Handle));
 
-        this.layout = this.renderer.BuildLayout(this.text, this.trend, this.scale, this.dpi);
+        this.layout = this.renderer.BuildLayout(this.state, this.scale, this.dpi);
         var position = saved ?? DefaultPosition(this.layout.Width, this.layout.Height);
-        this.renderer.Present(this.Handle, this.layout, this.color, this.opacity, position);
+        Renderer.Present(this.Handle, this.layout, this.color, this.opacity, this.cornerPercent, position);
         ShowWindow(this.Handle, SW_SHOWNOACTIVATE);
     }
 
@@ -73,24 +74,16 @@ internal sealed unsafe class GlanceWindow : NativeWindow
 
     public void Show(DisplayState state)
     {
-        var newColor = Palette.ForTone(state.Tone);
-        var textChanged = state.Text != this.text || state.Trend != this.trend;
-        this.text = state.Text;
-        this.trend = state.Trend;
-        this.color = newColor;
-        if (textChanged)
-        {
-            this.Relayout();
-        }
-        else
-        {
-            this.Present(null);
-        }
+        // Rebuilt every time: the details and graph change even when the value doesn't (cheap: at most once a minute)
+        this.state = state;
+        this.color = Palette.ForTone(state.Tone);
+        this.Relayout();
     }
 
     public void ApplyOptions(AppSettings settings)
     {
         this.scale = settings.Scale;
+        this.cornerPercent = settings.CornerRadiusPercent;
         this.opacity = ToAlpha(settings.OpacityPercent);
         this.locked = settings.LockPosition;
 
@@ -234,7 +227,7 @@ internal sealed unsafe class GlanceWindow : NativeWindow
 
     private void RebuildLayout()
     {
-        var next = this.renderer.BuildLayout(this.text, this.trend, this.scale, this.dpi);
+        var next = this.renderer.BuildLayout(this.state, this.scale, this.dpi);
         this.layout?.Dispose();
         this.layout = next;
     }
@@ -270,7 +263,7 @@ internal sealed unsafe class GlanceWindow : NativeWindow
     {
         if (this.layout is not null)
         {
-            this.renderer.Present(this.Handle, this.layout, this.color, this.opacity, moveTo);
+            Renderer.Present(this.Handle, this.layout, this.color, this.opacity, this.cornerPercent, moveTo);
         }
     }
 

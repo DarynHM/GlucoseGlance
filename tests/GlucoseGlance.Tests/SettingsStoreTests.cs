@@ -100,4 +100,38 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.True(s.StaleUrgentMinutes > s.StaleWarningMinutes);
         Assert.Equal(RangeThresholds.Default, s.Thresholds); // out-of-order limits reset
     }
+
+    [Fact]
+    public void Keeps_the_display_choices()
+    {
+        var store = new SettingsStore(this.directory);
+        store.Save(new AppSettings { ShowDelta = true, ShowAge = true, ShowGraph = true, GraphHours = 5, TrayIcon = TrayIconStyle.Value, CornerRadiusPercent = 0 });
+
+        var loaded = store.Load();
+
+        Assert.True(loaded.ShowDelta && loaded.ShowAge && loaded.ShowGraph);
+        Assert.Equal(5, loaded.GraphHours);
+        Assert.Equal(TrayIconStyle.Value, loaded.TrayIcon);
+        Assert.Equal(0, loaded.CornerRadiusPercent);
+        Assert.Equal(5, loaded.DisplayOptions.GraphHours);
+    }
+
+    [Fact]
+    public void Clamps_display_choices()
+    {
+        var settings = new AppSettings { GraphHours = 99, TrayIcon = (TrayIconStyle)42, CornerRadiusPercent = 80 }.Normalize();
+        Assert.Equal(AppSettings.MaxGraphHours, settings.GraphHours);
+        Assert.Equal(TrayIconStyle.Arrow, settings.TrayIcon);
+        Assert.Equal(50, settings.CornerRadiusPercent);
+
+        settings = new AppSettings { GraphHours = -3, CornerRadiusPercent = -1 }.Normalize();
+        Assert.Equal(AppSettings.MinGraphHours, settings.GraphHours);
+        Assert.Equal(0, settings.CornerRadiusPercent);
+    }
+
+    [Fact]
+    public void The_graph_is_off_unless_chosen()
+    {
+        Assert.Equal(0, new AppSettings { GraphHours = 4 }.DisplayOptions.GraphHours);
+    }
 }

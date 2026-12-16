@@ -147,4 +147,22 @@ internal static unsafe partial class GdiPlus
 
     [LibraryImport(Dll)]
     public static partial int GdipFillEllipse(nint graphics, nint brush, float x, float y, float width, float height);
+
+    public const int UnitPixel = 2;
+    public const int LineJoinRound = 2;
+
+    [LibraryImport(Dll)]
+    public static partial int GdipCreatePen1(uint argb, float width, int unit, out nint pen);
+
+    [LibraryImport(Dll)]
+    public static partial int GdipSetPenLineJoin(nint pen, int lineJoin);
+
+    [LibraryImport(Dll)]
+    public static partial int GdipDeletePen(nint pen);
+
+    [LibraryImport(Dll)]
+    public static partial int GdipDrawPath(nint graphics, nint pen, nint path);
+
+    [LibraryImport(Dll)]
+    public static partial int GdipScaleMatrix(nint matrix, float scaleX, float scaleY, int order);
 }

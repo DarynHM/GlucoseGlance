@@ -33,6 +33,10 @@ replaces, and how GlucoseGlance handles each part.
 - Responses are capped at 256 KB, and JSON is parsed with a maximum depth of 8 (System.Text.Json,
   source-generated), so a hostile server can't exhaust memory or stack.
 - Timeouts of 10–15 seconds and one request at a time, so a slow server can't pile up work.
+- Only what's needed is downloaded: the last two readings, or, with the graph on, at most 370
+  readings from the chosen window (6 hours at most, enough for one reading a minute) and after
+  that only readings newer than the last one held. Readings with impossible values or times
+  are dropped.
 
 ### Access token
 

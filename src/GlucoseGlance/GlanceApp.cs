@@ -29,7 +29,7 @@ internal sealed unsafe class GlanceApp : IDisposable
         Exit,
     }
 
-    private readonly SettingsStore store = new();
+    private readonly SettingsStore store = new(AppInfo.SettingsDirectory);
     private readonly Worker worker = new();
     private readonly WinHttpTransport transport = new();
     private readonly Renderer renderer = new();
@@ -40,7 +40,15 @@ internal sealed unsafe class GlanceApp : IDisposable
     private SettingsWindow? settingsWindow;
     private NightscoutClient? client;
     private GlucoseReading? latest;
+    private IReadOnlyList<GlucosePoint> history = [];
     private string? lastError;
+
+    private int fetchedHours; // the graph window the last successful refresh downloaded
+
+    // Appearance being tried out in the open settings window; null when not previewing
+    private AppSettings? preview;
+    private (string Name, string File, bool Bold) appliedFont;
+    private string? appliedFontProblem;
     private bool refreshing;
     private DateTimeOffset snoozedUntil;
     private uint taskbarCreatedMessage;
@@ -50,7 +58,7 @@ internal sealed unsafe class GlanceApp : IDisposable
     {
         EnableEfficiencyMode();
         this.settings = this.store.Load();
-        this.ApplyFont();
+        _ = this.ApplyFont(this.settings);
 
         this.window = new GlanceWindow(this.renderer, this.settings)
         {
@@ -60,7 +68,7 @@ internal sealed unsafe class GlanceApp : IDisposable
         };
         UiThread.Initialize(this.window.Handle);
         this.taskbarCreatedMessage = RegisterWindowMessageW("TaskbarCreated");
-        this.tray = new TrayIcon(this.window.Handle, Palette.Neutral);
+        this.tray = new TrayIcon(this.window.Handle, this.renderer, DisplayState.NotConfigured, this.settings.TrayIcon);
 
         this.CreateClient();
         this.UpdateDisplay(fromRefresh: false);
@@ -76,9 +84,10 @@ internal sealed unsafe class GlanceApp : IDisposable
 
         while (GetMessageW(out var msg, 0, 0, 0) > 0)
         {
-            if (this.settingsWindow is { Handle: not 0 } dialog && IsDialogMessageW(dialog.Handle, ref msg))
+            if (this.settingsWindow is { Handle: not 0 } dialog &&
+                (dialog.PreTranslate(msg) || IsDialogMessageW(dialog.Handle, ref msg)))
             {
-                continue; // Tab, Enter and Esc in the settings window
+                continue; // Ctrl+Tab, Tab, Enter and Esc in the settings window
             }
             TranslateMessage(msg);
             DispatchMessageW(msg);
@@ -157,6 +166,7 @@ internal sealed unsafe class GlanceApp : IDisposable
     {
         this.client = null;
         this.latest = null;
+        this.history = [];
         this.lastError = null;
         if (!NightscoutUrl.TryParse(this.settings.NightscoutUrl, out var site, out _))
         {
@@ -182,14 +192,17 @@ internal sealed unsafe class GlanceApp : IDisposable
             return;
         }
         this.refreshing = true;
+        // History is only downloaded while the graph is shown; otherwise just the last two readings
+        var hours = this.WantedHours;
+        var window = TimeSpan.FromHours(hours);
         this.worker.Post(() =>
         {
-            GlucoseReading? reading = null;
+            GlucoseSnapshot? snapshot = null;
             string? error = null;
             try
             {
-                reading = current.GetLatestReading();
-                if (reading is null)
+                snapshot = current.GetSnapshot(window);
+                if (snapshot.Latest is null)
                 {
                     error = "Nightscout has no readings yet";
                 }
@@ -198,33 +211,49 @@ internal sealed unsafe class GlanceApp : IDisposable
             {
                 error = ex.Message;
             }
-            UiThread.Post(() => this.OnRefreshed(current, reading, error));
+            UiThread.Post(() => this.OnRefreshed(current, snapshot, error, hours));
         });
     }
 
-    private void OnRefreshed(NightscoutClient from, GlucoseReading? reading, string? error)
+    private void OnRefreshed(NightscoutClient from, GlucoseSnapshot? snapshot, string? error, int hours)
     {
         this.refreshing = false;
         if (from != this.client)
         {
             return; // settings changed while this request was running
         }
-        if (reading is not null)
+        if (snapshot is not null)
         {
-            this.latest = reading;
+            this.latest = snapshot.Latest ?? this.latest;
+            this.history = snapshot.History;
         }
         this.lastError = error;
         this.UpdateDisplay(fromRefresh: true);
+        if (error is null)
+        {
+            this.fetchedHours = hours;
+            if (this.WantedHours > hours)
+            {
+                this.RequestRefresh(); // the graph was turned on or widened while this one ran
+            }
+        }
     }
+
+    /// <summary>Hours of history the graph needs; 0 when it's hidden.</summary>
+    private int WantedHours => this.Shown.ShowGraph ? this.Shown.GraphHours : 0;
+
+    /// <summary>The settings being shown: the preview while one is running, else the saved ones.</summary>
+    private AppSettings Shown => this.preview ?? this.settings;
 
     private void UpdateDisplay(bool fromRefresh)
     {
+        var shown = this.Shown;
         var state = this.client is null
             ? DisplayState.NotConfigured
-            : DisplayStateBuilder.Build(this.latest, this.lastError, this.settings.DisplayOptions, DateTimeOffset.UtcNow, AppInfo.Numbers);
+            : DisplayStateBuilder.Build(this.latest, this.lastError, shown.DisplayOptions, DateTimeOffset.UtcNow, AppInfo.Numbers, this.history);
 
         this.window?.Show(state);
-        this.tray?.Update(Palette.ForTone(state.Tone), state.Tooltip);
+        this.tray?.Update(state, shown.TrayIcon);
 
         if (fromRefresh && state.IsUrgent && this.settings.SoundAlarms && DateTimeOffset.UtcNow >= this.snoozedUntil)
         {
@@ -326,7 +355,52 @@ internal sealed unsafe class GlanceApp : IDisposable
             Renderer.InstalledFontNames(), // read only while the window is open
             this.ApplySettings,
             this.TestConnection,
-            () => this.settingsWindow = null);
+            this.Preview,
+            this.OnSettingsClosed);
+    }
+
+    /// <summary>
+    /// Shows the appearance chosen in the open settings window straight away, without saving it.
+    /// Returns why the chosen font can't be used, if so.
+    /// </summary>
+    private string? Preview(AppSettings chosen)
+    {
+        var shown = this.settings.Clone();
+        shown.Scale = chosen.Scale;
+        shown.OpacityPercent = chosen.OpacityPercent;
+        shown.CornerRadiusPercent = chosen.CornerRadiusPercent;
+        shown.FontName = chosen.FontName;
+        shown.FontFile = chosen.FontFile;
+        shown.BoldFont = chosen.BoldFont;
+        shown.ShowDelta = chosen.ShowDelta;
+        shown.ShowAge = chosen.ShowAge;
+        shown.ShowGraph = chosen.ShowGraph;
+        shown.GraphHours = chosen.GraphHours;
+        shown.TrayIcon = chosen.TrayIcon;
+        this.preview = shown.Normalize();
+
+        _ = this.ApplyFont(this.preview); // only reloads when the font itself changed
+        this.window!.ApplyOptions(this.preview);
+        this.UpdateDisplay(fromRefresh: false);
+        if (this.WantedHours > this.fetchedHours)
+        {
+            this.RequestRefresh(); // fetch the history the graph now needs
+        }
+        return this.appliedFontProblem;
+    }
+
+    private void OnSettingsClosed()
+    {
+        this.settingsWindow = null;
+        if (this.preview is null)
+        {
+            return;
+        }
+        // Closed without saving: go back to the saved look
+        this.preview = null;
+        _ = this.ApplyFont(this.settings);
+        this.window!.ApplyOptions(this.settings);
+        this.UpdateDisplay(fromRefresh: false);
     }
 
     private void ApplySettings(SettingsResult result)
@@ -365,36 +439,54 @@ internal sealed unsafe class GlanceApp : IDisposable
         }
 
         var urlChanged = result.Settings.NightscoutUrl != this.settings.NightscoutUrl;
-        var fontChanged = result.Settings.FontName != this.settings.FontName ||
-            result.Settings.FontFile != this.settings.FontFile ||
-            result.Settings.BoldFont != this.settings.BoldFont;
         result.Settings.WindowX = this.settings.WindowX;
         result.Settings.WindowY = this.settings.WindowY;
         this.settings = result.Settings;
+        this.preview = null;
         this.SaveSettings();
 
         if (urlChanged || tokenChanged || this.client is null)
         {
             this.CreateClient();
         }
-        if (fontChanged && this.ApplyFont() is { } problem)
-        {
-            MessageBoxW(0, "That font can't be used, so the built-in font is shown instead.\n\n" + problem, AppInfo.Name, MB_OK | MB_ICONWARNING);
-        }
+        // The settings window already showed any font problem next to the font
+        _ = this.ApplyFont(this.settings);
         this.window!.ApplyOptions(this.settings);
         this.StartTimers();
         this.UpdateDisplay(fromRefresh: false);
         this.RequestRefresh();
     }
 
-    /// <summary>Switches to the chosen font; returns (and logs) why it couldn't be used, if so.</summary>
-    private string? ApplyFont()
+    /// <summary>
+    /// Switches to the given settings' font unless it's already in use; returns (and logs) why
+    /// it couldn't be used, if so. Never throws: a font must not stop the app from starting.
+    /// </summary>
+    private string? ApplyFont(AppSettings from)
     {
-        var problem = this.renderer.SetFont(this.settings.FontName, this.settings.FontFile, this.settings.BoldFont);
+        var wanted = (from.FontName, from.FontFile, from.BoldFont);
+        if (wanted == this.appliedFont && this.renderer.FontVersion > 0)
+        {
+            return this.appliedFontProblem;
+        }
+        string? problem;
+        try
+        {
+            problem = this.renderer.SetFont(from.FontName, from.FontFile, from.BoldFont);
+        }
+#pragma warning disable CA1031 // any failure falls back to the built-in font
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+#pragma warning restore CA1031
+        {
+            Log.Error("loading the display font", ex);
+            _ = this.renderer.SetFont("", "", false);
+            problem = "Windows couldn't load that font.";
+        }
         if (problem is not null)
         {
             Log.Error("loading the display font", new InvalidOperationException(problem));
         }
+        this.appliedFont = wanted;
+        this.appliedFontProblem = problem;
         return problem;
     }
 

@@ -6,7 +6,7 @@ namespace GlucoseGlance.Windows;
 internal static class StartupRegistration
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string ValueName = "GlucoseGlance";
+    private static readonly string ValueName = AppInfo.DataName;
 
     private static string Command => $"\"{Environment.ProcessPath}\"";
 

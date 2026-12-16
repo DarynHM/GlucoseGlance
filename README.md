@@ -15,11 +15,16 @@ built to use as few resources as possible and to handle your Nightscout access s
 
 - Value and trend arrow (⇈ ↑ ↗ → ↘ ↓ ⇊), coloured green, yellow or red by your own limits,
   in mmol/L or mg/dL. Decimals always use a dot (6.5), whatever your Windows region settings.
+- Optional extras under the value: the change since the last reading, how long ago the reading
+  was taken, and a graph of the last 1 to 6 hours with your target range shaded.
 - Your choice of font: the built-in Monaspace Neon, any font installed on your PC, or your own
   `.ttf`, `.otf` or `.ttc` file, optionally in bold. The box resizes to fit.
+- Corners from square to fully round, and any size and opacity. Settings use sliders, and every
+  change to the look shows on the box straight away (Cancel puts it back).
 - Old readings are never shown as current: after 15 minutes (you can change this) the box shows
   **Stale**, and after 30 it turns red.
-- Hover the tray icon for details: value, change since the last reading and age.
+- The tray icon shows the trend arrow in the reading's colour (or, if you prefer, the value or a
+  plain coloured dot). Hover it for details: value, change since the last reading and age.
 - Drag the box to move it; drag an edge to resize it. Optional click-through, lock position and
   always-on-top.
 - Optional sound for urgent readings, with snooze (30 minutes or 2 hours) from the menu.
@@ -54,7 +59,8 @@ With click-through on, the box ignores the mouse; use the tray icon for the menu
 GlucoseGlance is written directly against the Windows API (no UI framework), compiled with
 Native AOT and published as one native exe. It wakes up once per refresh (every 60 seconds by
 default), asks Windows to run it in efficiency mode, and uses timers Windows can batch with
-others to save power.
+others to save power. Each refresh asks only for the newest readings; with the graph on, the
+history is downloaded once and then only readings newer than the last one held are fetched.
 
 Measured on Windows 11, while showing a reading:
 
@@ -100,6 +106,14 @@ dotnet publish src/GlucoseGlance -c Release -r win-x64 -o publish
 
 Without the C++ tools, `dotnet build` and `dotnet run --project src/GlucoseGlance` still work,
 as a regular .NET app.
+
+To try a debug build beside the copy you use every day, give it its own profile. It then has
+its own settings (`%APPDATA%\GlucoseGlance-test`), saved token and Start with Windows entry,
+and doesn't count as a second copy. Release builds ignore this.
+
+```powershell
+$env:GLUCOSEGLANCE_PROFILE = 'test'; dotnet run --project src/GlucoseGlance
+```
 
 ### Layout
 

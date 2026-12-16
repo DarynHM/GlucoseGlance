@@ -31,6 +31,8 @@ internal static partial class User32
     public const uint WM_ENTERSIZEMOVE = 0x0231;
     public const uint WM_EXITSIZEMOVE = 0x0232;
     public const uint WM_DPICHANGED = 0x02E0;
+    public const uint WM_NOTIFY = 0x004E;
+    public const uint WM_HSCROLL = 0x0114;
     public const uint WM_APP = 0x8000;
 
     public const uint WS_POPUP = 0x80000000;
@@ -43,6 +45,8 @@ internal static partial class User32
     public const uint WS_GROUP = 0x00020000;
     public const uint WS_VSCROLL = 0x00200000;
     public const uint WS_BORDER = 0x00800000;
+    public const uint WS_CLIPSIBLINGS = 0x04000000;
+    public const uint WS_CLIPCHILDREN = 0x02000000;
 
     public const uint WS_EX_TOPMOST = 0x00000008;
     public const uint WS_EX_TRANSPARENT = 0x00000020;
@@ -77,6 +81,7 @@ internal static partial class User32
     public const int SW_HIDE = 0;
     public const int SW_SHOWNORMAL = 1;
     public const int SW_SHOWNOACTIVATE = 4;
+    public const int SW_SHOW = 5;
 
     public const uint SWP_NOSIZE = 0x0001;
     public const uint SWP_NOMOVE = 0x0002;
@@ -85,6 +90,7 @@ internal static partial class User32
     public const uint SWP_FRAMECHANGED = 0x0020;
     public static readonly nint HWND_TOPMOST = -1;
     public static readonly nint HWND_NOTOPMOST = -2;
+    public static readonly nint HWND_BOTTOM = 1;
 
     public const uint ULW_ALPHA = 0x00000002;
     public const byte AC_SRC_ALPHA = 0x01;
@@ -121,6 +127,34 @@ internal static partial class User32
     public const uint EM_LIMITTEXT = 0x00C5;
     public const int BN_CLICKED = 0;
     public const int CBN_SELCHANGE = 1;
+    public const int EN_KILLFOCUS = 0x0200;
+    public const int VK_TAB = 0x09;
+    public const int VK_SHIFT = 0x10;
+    public const int VK_CONTROL = 0x11;
+    public const int COLOR_WINDOW = 5;
+    public const int COLOR_WINDOWTEXT = 8;
+    public const int COLOR_GRAYTEXT = 17;
+
+    // Common controls: tabs, sliders (trackbars) and spinners (up-down)
+    public const uint TCM_GETCURSEL = 0x130B;
+    public const uint TCM_SETCURSEL = 0x130C;
+    public const uint TCM_ADJUSTRECT = 0x1328;
+    public const uint TCM_INSERTITEMW = 0x133E;
+    public const uint TCIF_TEXT = 0x0001;
+    public const int TCN_SELCHANGE = -551;
+    public const uint TBS_NOTICKS = 0x0010;
+    public const uint TBM_GETPOS = 0x0400;
+    public const uint TBM_SETPOS = 0x0405;
+    public const uint TBM_SETRANGEMIN = 0x0407;
+    public const uint TBM_SETRANGEMAX = 0x0408;
+    public const uint TBM_SETPAGESIZE = 0x0415;
+    public const uint TBM_SETLINESIZE = 0x0417;
+    public const uint UDS_ALIGNRIGHT = 0x0004;
+    public const uint UDS_ARROWKEYS = 0x0020;
+    public const uint UDS_HOTTRACK = 0x0100;
+    public const uint UDM_SETBUDDY = 0x0469;
+    public const uint UDM_SETRANGE32 = 0x046F;
+    public const int UDN_DELTAPOS = -722;
     public const int IDOK = 1;
     public const int IDCANCEL = 2;
 
@@ -292,6 +326,16 @@ internal static partial class User32
     [LibraryImport(Dll)]
     public static partial nint GetSysColorBrush(int index);
 
+    [LibraryImport(Dll)]
+    public static partial uint GetSysColor(int index);
+
+    [LibraryImport(Dll)]
+    public static partial short GetKeyState(int key);
+
+    [LibraryImport(Dll)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool IsChild(nint parent, nint hwnd);
+
     public static string GetWindowText(nint hwnd)
     {
         var length = GetWindowTextLengthW(hwnd);
@@ -318,6 +362,12 @@ internal static partial class User32
 internal static partial class Gdi32
 {
     private const string Dll = "gdi32.dll";
+
+    [LibraryImport(Dll)]
+    public static partial uint SetBkColor(nint hdc, uint color);
+
+    [LibraryImport(Dll)]
+    public static partial uint SetTextColor(nint hdc, uint color);
 
     public const uint DIB_RGB_COLORS = 0;
     public const uint BI_RGB = 0;
@@ -430,4 +480,15 @@ internal static partial class Comdlg32
     [LibraryImport("comdlg32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool GetOpenFileNameW(ref OPENFILENAMEW parameters);
+}
+
+internal static partial class Comctl32
+{
+    public const uint ICC_BAR_CLASSES = 0x0004;   // trackbar
+    public const uint ICC_TAB_CLASSES = 0x0008;   // tab control
+    public const uint ICC_UPDOWN_CLASS = 0x0010;  // up-down
+
+    [LibraryImport("comctl32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool InitCommonControlsEx(in INITCOMMONCONTROLSEX init);
 }

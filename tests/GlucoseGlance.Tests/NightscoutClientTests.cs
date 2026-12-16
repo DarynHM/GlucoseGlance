@@ -226,6 +226,104 @@ public class NightscoutClientTests
         Assert.Equal(10, reading.DeltaMgDl);
     }
 
+    [Fact]
+    public void Snapshot_downloads_the_window_once_then_only_newer_readings()
+    {
+        var now = Now;
+        var server = new List<(double Sgv, DateTimeOffset Time, string Direction)>
+        {
+            (100, now.AddMinutes(-200), "Flat"), // outside a 3 h window
+            (110, now.AddMinutes(-10), "Flat"),
+            (117, now.AddMinutes(-5), "FortyFiveUp"),
+        };
+        using var http = new FakeTransport();
+        http.On("api/v1/entries/sgv.json", r =>
+        {
+            // Serve what a real server would for find[date][$gt]=since (newest first)
+            var since = long.Parse(System.Web.HttpUtility.ParseQueryString(r.Url.Query)["find[date][$gt]"]!, System.Globalization.CultureInfo.InvariantCulture);
+            var newer = server.Where(e => e.Time.ToUnixTimeMilliseconds() > since).OrderByDescending(e => e.Time).ToArray();
+            return (200, Entries(newer));
+        });
+        var client = new NightscoutClient(http, Site, null, () => now);
+
+        var first = client.GetSnapshot(TimeSpan.FromHours(3));
+        Assert.Equal(2, first.History.Count);
+        Assert.Equal(117, first.Latest!.MgDl);
+        Assert.Equal(Trend.FortyFiveUp, first.Latest.Trend);
+        Assert.Equal(7, first.Latest.DeltaMgDl);
+        Assert.Contains("count=370", http.Requests[0].Url.Query, StringComparison.Ordinal);
+
+        now = now.AddMinutes(5);
+        server.Add((121, now, "SingleUp"));
+        var second = client.GetSnapshot(TimeSpan.FromHours(3));
+        Assert.Equal(3, second.History.Count);
+        Assert.Equal(121, second.Latest!.MgDl);
+        Assert.Equal(Trend.SingleUp, second.Latest.Trend);
+        Assert.Equal(4, second.Latest.DeltaMgDl);
+        // The second request only asked for readings after the newest one held
+        Assert.Contains(now.AddMinutes(-10).ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture), Uri.UnescapeDataString(http.Requests[1].Url.Query), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Snapshot_drops_readings_that_leave_the_window()
+    {
+        var now = Now;
+        using var http = new FakeTransport();
+        var calls = 0;
+        http.On("api/v1/entries/sgv.json", _ => ++calls == 1
+            ? (200, Entries((110, now.AddMinutes(-55), "Flat"), (100, now.AddMinutes(-58), "Flat")))
+            : (200, "[]"));
+        var client = new NightscoutClient(http, Site, null, () => now);
+
+        Assert.Equal(2, client.GetSnapshot(TimeSpan.FromHours(1)).History.Count);
+        now = now.AddMinutes(4); // the -58 reading is now 62 minutes old
+        var later = client.GetSnapshot(TimeSpan.FromHours(1));
+        var only = Assert.Single(later.History);
+        Assert.Equal(110, only.MgDl);
+        Assert.Null(later.Latest!.DeltaMgDl);
+    }
+
+    [Fact]
+    public void Snapshot_falls_back_to_the_last_reading_when_the_window_is_empty()
+    {
+        using var http = new FakeTransport();
+        http.On("api/v1/entries/sgv.json", r => r.Url.Query.Contains("count=2", StringComparison.Ordinal)
+            ? (200, Entries((117, Now.AddHours(-5), "Flat")))
+            : (200, "[]"));
+        var client = new NightscoutClient(http, Site, null, () => Now);
+
+        var snapshot = client.GetSnapshot(TimeSpan.FromHours(1));
+
+        Assert.Empty(snapshot.History);
+        Assert.Equal(Now.AddHours(-5), snapshot.Latest!.Time); // shown as stale, not as "no data"
+    }
+
+    [Fact]
+    public void Snapshot_ignores_duplicates_and_invalid_entries()
+    {
+        using var http = new FakeTransport();
+        http.On("api/v1/entries/sgv.json", _ => (200, Entries(
+            (117, Now, "Flat"), (117, Now, "Flat"), (0, Now.AddMinutes(-3), "Flat"), (110, Now.AddMinutes(-5), "Flat"))));
+        var client = new NightscoutClient(http, Site, null, () => Now);
+
+        var snapshot = client.GetSnapshot(TimeSpan.FromHours(3));
+
+        Assert.Equal([110.0, 117.0], snapshot.History.Select(p => p.MgDl));
+    }
+
+    [Fact]
+    public void Snapshot_without_a_window_uses_the_small_request()
+    {
+        using var http = new FakeTransport();
+        http.On("api/v1/entries/sgv.json", _ => (200, Entries((117, Now, "Flat"))));
+        var client = new NightscoutClient(http, Site, null, () => Now);
+
+        var snapshot = client.GetSnapshot(TimeSpan.Zero);
+
+        Assert.Empty(snapshot.History);
+        Assert.Equal("?count=2", http.Requests[0].Url.Query);
+    }
+
     private sealed record Request(Uri Url, string? Bearer);
 
     private sealed class FakeTransport : IHttpTransport

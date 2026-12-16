@@ -6,7 +6,7 @@ internal static class Program
     private static int Main()
     {
         // One copy per Windows session: a second launch exits quietly.
-        using var instance = new Mutex(initiallyOwned: true, @"Local\GlucoseGlance.SingleInstance", out var isFirst);
+        using var instance = new Mutex(initiallyOwned: true, $@"Local\{AppInfo.DataName}.SingleInstance", out var isFirst);
         if (!isFirst)
         {
             return 0;

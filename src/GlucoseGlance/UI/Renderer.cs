@@ -16,6 +16,9 @@ internal static class Palette
     public const uint Urgent = 0xFFF85A5A;
     public const uint Neutral = 0xFFDCDCDC;
     public const uint IconRing = 0xFF1E1E1E;
+    public const uint IconOutline = 0xE0101010;
+    public const uint Details = 0xFFA8A8A8;
+    public const uint GraphBand = 0x1FFFFFFF; // the target range behind the graph
 
     public static uint ForTone(DisplayTone tone) => tone switch
     {
@@ -24,19 +27,41 @@ internal static class Palette
         DisplayTone.Urgent => Urgent,
         _ => Neutral,
     };
+
+    public static uint ForLevel(GlucoseLevel level) => level switch
+    {
+        GlucoseLevel.UrgentLow or GlucoseLevel.UrgentHigh => Urgent,
+        GlucoseLevel.Low or GlucoseLevel.High => Warning,
+        _ => Normal,
+    };
 }
+
+/// <summary>One graph point in box pixels, with its colour.</summary>
+internal readonly record struct GraphDot(float X, float Y, uint Color);
 
 /// <summary>The vector shapes for one display state, sized to fit the box exactly.</summary>
 internal sealed class DisplayLayout : IDisposable
 {
-    public DisplayLayout(nint shapes, int width, int height)
+    public DisplayLayout(nint shapes, nint details, int width, int height)
     {
         this.Shapes = shapes;
+        this.Details = details;
         this.Width = width;
         this.Height = height;
     }
 
+    /// <summary>The value and arrow, drawn in the reading's colour.</summary>
     public nint Shapes { get; private set; }
+
+    /// <summary>The small details line, or 0.</summary>
+    public nint Details { get; private set; }
+
+    /// <summary>The graph's target-range band (empty when there's no graph).</summary>
+    public RectF Band { get; init; }
+
+    public IReadOnlyList<GraphDot> Dots { get; init; } = [];
+
+    public float DotRadius { get; init; }
 
     public int Width { get; }
 
@@ -48,6 +73,11 @@ internal sealed class DisplayLayout : IDisposable
         {
             _ = GdipDeletePath(this.Shapes);
             this.Shapes = 0;
+        }
+        if (this.Details != 0)
+        {
+            _ = GdipDeletePath(this.Details);
+            this.Details = 0;
         }
     }
 }
@@ -74,6 +104,9 @@ internal sealed unsafe class Renderer : IDisposable
     private nint fileCollection;
     private void* fileMemory;
 
+    /// <summary>Goes up each time the font changes, so cached drawings (the tray icon) know to redraw.</summary>
+    public int FontVersion { get; private set; }
+
     public Renderer()
     {
         var input = new GdiplusStartupInput { GdiplusVersion = 1 };
@@ -97,6 +130,7 @@ internal sealed unsafe class Renderer : IDisposable
     /// </summary>
     public string? SetFont(string fontName, string fontFile, bool bold)
     {
+        this.FontVersion++;
         // Layouts already built are plain outlines, so the old font can go straight away
         this.ReleaseChosenFont();
         string? problem = null;
@@ -270,8 +304,8 @@ internal sealed unsafe class Renderer : IDisposable
         this.family = this.builtInFamily;
     }
 
-    /// <summary>Lays out the text and arrow at the given scale and DPI.</summary>
-    public DisplayLayout BuildLayout(string text, Trend trend, double scale, uint dpi)
+    /// <summary>Lays out the value, arrow, optional details line and optional graph at the given scale and DPI.</summary>
+    public DisplayLayout BuildLayout(DisplayState state, double scale, uint dpi)
     {
         var em = BaseFontSizePt * (float)scale * dpi / 72f;
 
@@ -282,25 +316,14 @@ internal sealed unsafe class Renderer : IDisposable
         var margin = capHeight * 0.3f;
         var gap = capHeight * 0.3f;
         var x = margin;
+        var bottom = margin + capHeight;
+        nint details = 0;
 
         Check(GdipCreatePath(FillModeAlternate, out var shapes), nameof(GdipCreatePath));
-        Check(GdipCreatePath(FillModeAlternate, out var textPath), nameof(GdipCreatePath));
         try
         {
-            if (text.Length > 0)
-            {
-                var layoutRect = default(RectF);
-                Check(GdipAddPathString(textPath, text, text.Length, this.family, this.fontStyle, em, layoutRect, this.format), nameof(GdipAddPathString));
-                Check(GdipGetPathWorldBounds(textPath, out var bounds, 0, 0), nameof(GdipGetPathWorldBounds));
-                if (bounds.Width > 0)
-                {
-                    Translate(textPath, x - bounds.X, margin - digit.Y);
-                    Check(GdipAddPathPath(shapes, textPath, 0), nameof(GdipAddPathPath));
-                    x += bounds.Width;
-                }
-            }
-
-            if (TrendInfo.TryGetArrow(trend, out var angle, out var count))
+            x += this.AddText(shapes, state.Text, em, x, margin, digit);
+            if (TrendInfo.TryGetArrow(state.Trend, out var angle, out var count))
             {
                 x += gap;
                 var size = capHeight;
@@ -311,22 +334,95 @@ internal sealed unsafe class Renderer : IDisposable
                 }
                 x += size + ((count - 1) * step);
             }
+            var right = x;
+
+            // Details: a small grey line such as "+0.3 Â· 4 min"
+            if (state.Details.Length > 0)
+            {
+                var smallEm = em * 0.42f;
+                var smallDigit = this.MeasureText("0", smallEm);
+                var top = bottom + (capHeight * 0.28f);
+                Check(GdipCreatePath(FillModeAlternate, out details), nameof(GdipCreatePath));
+                var width = this.AddText(details, state.Details, smallEm, margin, top, smallDigit);
+                right = Math.Max(right, margin + width);
+                bottom = top + smallDigit.Height;
+            }
+
+            // Graph: dots coloured by range over a faint band showing the target range
+            var band = default(RectF);
+            var dots = new List<GraphDot>();
+            var dotRadius = Math.Max(1f, capHeight * 0.055f);
+            if (state.Graph is { Points.Count: > 0 } graph)
+            {
+                var top = bottom + (capHeight * 0.35f);
+                var height = capHeight * 1.15f;
+                var width = Math.Max(right - margin, capHeight * 4.5f);
+                right = Math.Max(right, margin + width);
+
+                var t = graph.Thresholds;
+                var low = Math.Max(39, Math.Min(graph.Points.Min(p => p.MgDl), t.LowMgDl) - 10);
+                var high = Math.Min(401, Math.Max(graph.Points.Max(p => p.MgDl), t.HighMgDl) + 10);
+                float Y(double mgDl) => top + dotRadius + (float)((high - Math.Clamp(mgDl, low, high)) / (high - low)) * (height - (2 * dotRadius));
+                var span = Math.Max(1, (graph.To - graph.From).TotalSeconds);
+                foreach (var point in graph.Points)
+                {
+                    var fraction = Math.Clamp((point.Time - graph.From).TotalSeconds / span, 0, 1);
+                    var px = margin + dotRadius + ((float)fraction * (width - (2 * dotRadius)));
+                    dots.Add(new GraphDot(px, Y(point.MgDl), Palette.ForLevel(t.Classify(point.MgDl))));
+                }
+                var bandTop = Y(t.HighMgDl);
+                band = new RectF { X = margin, Y = bandTop, Width = width, Height = Y(t.LowMgDl) - bandTop };
+                bottom = top + height;
+            }
+
+            return new DisplayLayout(shapes, details, (int)Math.Ceiling(right + margin), (int)Math.Ceiling(bottom + margin))
+            {
+                Band = band,
+                Dots = dots,
+                DotRadius = dotRadius,
+            };
         }
         catch
         {
             _ = GdipDeletePath(shapes);
+            if (details != 0)
+            {
+                _ = GdipDeletePath(details);
+            }
             throw;
+        }
+    }
+
+    /// <summary>Adds text with its top-left at (left, top), aligned on digit height; returns its width.</summary>
+    private float AddText(nint target, string text, float em, float left, float top, RectF digit)
+    {
+        if (text.Length == 0)
+        {
+            return 0;
+        }
+        Check(GdipCreatePath(FillModeAlternate, out var path), nameof(GdipCreatePath));
+        try
+        {
+            var layoutRect = default(RectF);
+            Check(GdipAddPathString(path, text, text.Length, this.family, this.fontStyle, em, layoutRect, this.format), nameof(GdipAddPathString));
+            Check(GdipGetPathWorldBounds(path, out var bounds, 0, 0), nameof(GdipGetPathWorldBounds));
+            if (bounds.Width <= 0)
+            {
+                return 0;
+            }
+            Translate(path, left - bounds.X, top - digit.Y);
+            Check(GdipAddPathPath(target, path, 0), nameof(GdipAddPathPath));
+            return bounds.Width;
         }
         finally
         {
-            _ = GdipDeletePath(textPath);
+            _ = GdipDeletePath(path);
         }
-
-        return new DisplayLayout(shapes, (int)Math.Ceiling(x + margin), (int)Math.Ceiling(capHeight + (margin * 2)));
     }
 
     /// <summary>Draws the layout into the layered window, optionally moving it.</summary>
-    public void Present(nint hwnd, DisplayLayout layout, uint textColor, byte opacity, POINT? moveTo)
+    /// <param name="cornerPercent">Corner radius as a percentage of the box's shorter side: 0 square, 50 round.</param>
+    public static void Present(nint hwnd, DisplayLayout layout, uint textColor, byte opacity, int cornerPercent, POINT? moveTo)
     {
         var width = layout.Width;
         var height = layout.Height;
@@ -338,18 +434,19 @@ internal sealed unsafe class Renderer : IDisposable
         {
             using (var canvas = new Canvas(bits, width, height))
             {
-                var radius = height * 0.22f;
-                Check(GdipCreatePath(FillModeAlternate, out var box), nameof(GdipCreatePath));
-                try
+                var radius = Math.Min(width, height) * Math.Clamp(cornerPercent, 0, 50) / 100f;
+                canvas.FillShape(path => AddRoundedRect(path, 0, 0, width, height, radius), Palette.Background);
+                if (layout.Band.Width > 0 && layout.Band.Height > 0)
                 {
-                    AddRoundedRect(box, 0, 0, width, height, radius);
-                    canvas.Fill(box, Palette.Background);
-                }
-                finally
-                {
-                    _ = GdipDeletePath(box);
+                    var band = layout.Band;
+                    canvas.FillShape(path => AddRoundedRect(path, band.X, band.Y, band.Width, band.Height, 0), Palette.GraphBand);
                 }
                 canvas.Fill(layout.Shapes, textColor);
+                if (layout.Details != 0)
+                {
+                    canvas.Fill(layout.Details, Palette.Details);
+                }
+                canvas.FillDots(layout.Dots, layout.DotRadius);
             }
 
             var size = new SIZE { Cx = width, Cy = height };
@@ -368,8 +465,87 @@ internal sealed unsafe class Renderer : IDisposable
         }
     }
 
-    /// <summary>A round tray icon in the given colour, with a dark ring so it shows on light and dark taskbars.</summary>
-    public static nint CreateDotIcon(uint color, int size)
+    /// <summary>
+    /// The notification area icon for a reading, in its colour: the trend arrow (a dash when
+    /// there's no trend), the value, or a plain dot. Arrow and value get a thin dark outline so
+    /// they stand out on both light and dark taskbars.
+    /// </summary>
+    public nint CreateTrayIcon(TrayIconStyle style, DisplayState state, int size)
+    {
+        var color = Palette.ForTone(state.Tone);
+        if (style == TrayIconStyle.Dot)
+        {
+            return CreateIcon(size, canvas =>
+            {
+                var inset = size * 0.06f;
+                var ring = size * 0.1f;
+                canvas.FillEllipse(inset, inset, size - (2 * inset), size - (2 * inset), Palette.IconRing);
+                canvas.FillEllipse(inset + ring, inset + ring, size - (2 * (inset + ring)), size - (2 * (inset + ring)), color);
+            });
+        }
+
+        Check(GdipCreatePath(FillModeAlternate, out var path), nameof(GdipCreatePath));
+        try
+        {
+            var centre = size / 2f;
+            if (style == TrayIconStyle.Value)
+            {
+                // Just the number; "--" when there's no current value (N/A, Stale)
+                var text = state.Text.Length > 0 && char.IsAsciiDigit(state.Text[0]) ? state.Text : "--";
+                var layoutRect = default(RectF);
+                Check(GdipAddPathString(path, text, text.Length, this.family, this.fontStyle, size, layoutRect, this.format), nameof(GdipAddPathString));
+                Check(GdipGetPathWorldBounds(path, out var bounds, 0, 0), nameof(GdipGetPathWorldBounds));
+                if (bounds.Width > 0 && bounds.Height > 0)
+                {
+                    var fit = Math.Min(size * 1.0f / bounds.Width, size * 0.9f / bounds.Height);
+                    Check(GdipCreateMatrix(out var matrix), nameof(GdipCreateMatrix));
+                    try
+                    {
+                        // Applied bottom-up: centre the text on the origin, scale it, move it to the icon's centre
+                        Check(GdipTranslateMatrix(matrix, centre, centre, MatrixOrderPrepend), nameof(GdipTranslateMatrix));
+                        Check(GdipScaleMatrix(matrix, fit, fit, MatrixOrderPrepend), nameof(GdipScaleMatrix));
+                        Check(GdipTranslateMatrix(matrix, -(bounds.X + (bounds.Width / 2)), -(bounds.Y + (bounds.Height / 2)), MatrixOrderPrepend), nameof(GdipTranslateMatrix));
+                        Check(GdipTransformPath(path, matrix), nameof(GdipTransformPath));
+                    }
+                    finally
+                    {
+                        _ = GdipDeleteMatrix(matrix);
+                    }
+                }
+            }
+            else if (TrendInfo.TryGetArrow(state.Trend, out var angle, out var count))
+            {
+                if (count == 1)
+                {
+                    AddArrow(path, centre, centre, size * 0.86f, angle);
+                }
+                else
+                {
+                    // Double arrows are vertical: put them side by side
+                    var arrow = size * 0.62f;
+                    AddArrow(path, centre - (size * 0.21f), centre, arrow, angle);
+                    AddArrow(path, centre + (size * 0.21f), centre, arrow, angle);
+                }
+            }
+            else
+            {
+                AddRoundedRect(path, size * 0.16f, size * 0.42f, size * 0.68f, size * 0.16f, size * 0.08f);
+            }
+
+            return CreateIcon(size, canvas =>
+            {
+                // A thinner outline for text, which has finer strokes than the arrow
+                canvas.Outline(path, Palette.IconOutline, style == TrayIconStyle.Value ? Math.Max(1f, size / 22f) : Math.Max(1.5f, size / 12f));
+                canvas.Fill(path, color);
+            });
+        }
+        finally
+        {
+            _ = GdipDeletePath(path);
+        }
+    }
+
+    private static nint CreateIcon(int size, Action<Canvas> draw)
     {
         var dib = CreateDib(0, size, size, out var bits);
         var mask = Gdi32.CreateBitmap(size, size, 1, 1, 0);
@@ -377,10 +553,7 @@ internal sealed unsafe class Renderer : IDisposable
         {
             using (var canvas = new Canvas(bits, size, size))
             {
-                var inset = size * 0.06f;
-                var ring = size * 0.1f;
-                canvas.FillEllipse(inset, inset, size - (2 * inset), size - (2 * inset), Palette.IconRing);
-                canvas.FillEllipse(inset + ring, inset + ring, size - (2 * (inset + ring)), size - (2 * (inset + ring)), color);
+                draw(canvas);
             }
             var info = new ICONINFO { FIcon = 1, HbmMask = mask, HbmColor = dib };
             var icon = User32.CreateIconIndirect(info);
@@ -491,6 +664,13 @@ internal sealed unsafe class Renderer : IDisposable
     private static void AddRoundedRect(nint path, float x, float y, float width, float height, float radius)
     {
         var d = Math.Min(radius * 2, Math.Min(width, height));
+        if (d < 1)
+        {
+            // Square corners (GDI+ rejects zero-size arcs)
+            var corners = stackalloc PointF[] { new(x, y), new(x + width, y), new(x + width, y + height), new(x, y + height) };
+            Check(GdipAddPathPolygon(path, corners, 4), nameof(GdipAddPathPolygon));
+            return;
+        }
         Check(GdipAddPathArc(path, x, y, d, d, 180, 90), nameof(GdipAddPathArc));
         Check(GdipAddPathArc(path, x + width - d, y, d, d, 270, 90), nameof(GdipAddPathArc));
         Check(GdipAddPathArc(path, x + width - d, y + height - d, d, d, 0, 90), nameof(GdipAddPathArc));
@@ -555,6 +735,56 @@ internal sealed unsafe class Renderer : IDisposable
             finally
             {
                 _ = GdipDeleteBrush(brush);
+            }
+        }
+
+        /// <summary>Fills a shape built by <paramref name="build"/> into a temporary path.</summary>
+        public void FillShape(Action<nint> build, uint color)
+        {
+            Check(GdipCreatePath(FillModeAlternate, out var path), nameof(GdipCreatePath));
+            try
+            {
+                build(path);
+                this.Fill(path, color);
+            }
+            finally
+            {
+                _ = GdipDeletePath(path);
+            }
+        }
+
+        /// <summary>Draws a path's outline with round joins.</summary>
+        public void Outline(nint path, uint color, float width)
+        {
+            Check(GdipCreatePen1(color, width, UnitPixel, out var pen), nameof(GdipCreatePen1));
+            try
+            {
+                Check(GdipSetPenLineJoin(pen, LineJoinRound), nameof(GdipSetPenLineJoin));
+                Check(GdipDrawPath(this.graphics, pen, path), nameof(GdipDrawPath));
+            }
+            finally
+            {
+                _ = GdipDeletePen(pen);
+            }
+        }
+
+        /// <summary>Graph dots, with one brush per colour rather than one per dot.</summary>
+        public void FillDots(IReadOnlyList<GraphDot> dots, float radius)
+        {
+            foreach (var group in dots.GroupBy(d => d.Color))
+            {
+                Check(GdipCreateSolidFill(group.Key, out var brush), nameof(GdipCreateSolidFill));
+                try
+                {
+                    foreach (var dot in group)
+                    {
+                        Check(GdipFillEllipse(this.graphics, brush, dot.X - radius, dot.Y - radius, radius * 2, radius * 2), nameof(GdipFillEllipse));
+                    }
+                }
+                finally
+                {
+                    _ = GdipDeleteBrush(brush);
+                }
             }
         }
 

@@ -51,6 +51,90 @@ public sealed class NightscoutClient
         return ToReading(entries);
     }
 
+    /// <summary>The longest graph history the client keeps.</summary>
+    public const int MaxHistoryHours = 6;
+
+    // Enough for 1-minute CGM data over the whole window
+    private const int MaxHistoryEntries = (MaxHistoryHours * 60) + 10;
+
+    private readonly List<GlucosePoint> history = []; // oldest first
+    private DateTimeOffset historyStart = DateTimeOffset.MaxValue;
+    private Trend newestTrend;
+
+    /// <summary>
+    /// Returns the newest reading and the readings of the last <paramref name="window"/>
+    /// (oldest first), for the graph. The history is kept between calls and only readings newer
+    /// than the newest one already held are downloaded, so after the first call each refresh
+    /// fetches about one entry.
+    /// </summary>
+    /// <exception cref="NightscoutException">The request failed.</exception>
+    public GlucoseSnapshot GetSnapshot(TimeSpan window)
+    {
+        if (window <= TimeSpan.Zero)
+        {
+            this.history.Clear();
+            this.historyStart = DateTimeOffset.MaxValue;
+            return new GlucoseSnapshot(this.GetLatestReading(), []);
+        }
+        if (window > TimeSpan.FromHours(MaxHistoryHours))
+        {
+            window = TimeSpan.FromHours(MaxHistoryHours);
+        }
+
+        var now = this.clock();
+        var from = now - window;
+        if (from < this.historyStart)
+        {
+            // First call, or a longer window than before: start over
+            this.history.Clear();
+            this.historyStart = from;
+        }
+        var since = this.history.Count > 0 ? this.history[^1].Time : from;
+        var url = "api/v1/entries/sgv.json?find%5Bdate%5D%5B%24gt%5D=" +
+            since.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture) +
+            "&count=" + MaxHistoryEntries.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var entries = this.GetJson(url, NightscoutJsonContext.Default.NightscoutEntryArray);
+
+        foreach (var entry in Valid(entries).OrderBy(e => e.Date))
+        {
+            var time = DateTimeOffset.FromUnixTimeMilliseconds(entry.Date!.Value);
+            if (time <= since || (this.history.Count > 0 && time <= this.history[^1].Time))
+            {
+                continue; // already held, or a duplicate
+            }
+            this.history.Add(new GlucosePoint(time, entry.Sgv!.Value));
+            this.newestTrend = TrendInfo.Parse(entry.Direction);
+        }
+        this.history.RemoveAll(p => p.Time < from);
+
+        if (this.history.Count == 0)
+        {
+            // Nothing within the window: still show the last reading (as stale)
+            return new GlucoseSnapshot(this.GetLatestReading(), []);
+        }
+
+        var latest = this.history[^1];
+        double? delta = null;
+        if (this.history.Count > 1)
+        {
+            var previous = this.history[^2];
+            var gap = latest.Time - previous.Time;
+            if (gap > TimeSpan.Zero && gap <= MaxDeltaGap)
+            {
+                delta = latest.MgDl - previous.MgDl;
+            }
+        }
+        return new GlucoseSnapshot(
+            new GlucoseReading(latest.MgDl, latest.Time, this.newestTrend, delta),
+            this.history.ToArray());
+    }
+
+    private static IEnumerable<NightscoutEntry> Valid(IEnumerable<NightscoutEntry>? entries)
+    {
+        const long maxUnixMs = 253_402_300_799_999; // DateTimeOffset.MaxValue
+        return entries?.Where(e => e.Sgv is > 0 and < 1000 && e.Date is > 0 and < maxUnixMs) ?? [];
+    }
+
     internal static GlucoseReading? ToReading(IEnumerable<NightscoutEntry>? entries)
     {
         const long maxUnixMs = 253_402_300_799_999; // DateTimeOffset.MaxValue

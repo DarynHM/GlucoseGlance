@@ -11,6 +11,12 @@ public enum GlucoseUnit
 /// <summary>One CGM reading. Values are always held in mg/dL, as Nightscout stores them.</summary>
 public sealed record GlucoseReading(double MgDl, DateTimeOffset Time, Trend Trend, double? DeltaMgDl);
 
+/// <summary>One reading in the history used for the graph.</summary>
+public sealed record GlucosePoint(DateTimeOffset Time, double MgDl);
+
+/// <summary>The newest reading plus recent history (oldest first) for the graph.</summary>
+public sealed record GlucoseSnapshot(GlucoseReading? Latest, IReadOnlyList<GlucosePoint> History);
+
 public enum GlucoseLevel
 {
     UrgentLow,
@@ -74,6 +80,26 @@ public static class GlucoseFormat
     }
 
     /// <summary>"just now", "4 min ago", "1 h 5 min ago".</summary>
+    /// <summary>A compact age for the box: "now", "4 min", "1 h 5 min", "3 d".</summary>
+    public static string ShortAge(TimeSpan age)
+    {
+        if (age < TimeSpan.FromMinutes(1))
+        {
+            return "now";
+        }
+        var minutes = (int)age.TotalMinutes;
+        if (minutes < 60)
+        {
+            return $"{minutes} min";
+        }
+        var hours = minutes / 60;
+        if (hours >= 48)
+        {
+            return $"{hours / 24} d";
+        }
+        return minutes % 60 == 0 ? $"{hours} h" : $"{hours} h {minutes % 60} min";
+    }
+
     public static string Age(TimeSpan age)
     {
         if (age < TimeSpan.FromMinutes(1))

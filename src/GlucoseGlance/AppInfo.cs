@@ -13,9 +13,33 @@ internal static class AppInfo
     /// <summary>How numbers are shown and read: always with "." for decimals (6.5), whatever the Windows region uses.</summary>
     public static System.Globalization.CultureInfo Numbers => System.Globalization.CultureInfo.InvariantCulture;
 
+#if DEBUG
+    /// <summary>
+    /// Debug builds only: GLUCOSEGLANCE_PROFILE=name runs a separate copy, with its own settings,
+    /// saved token, Start with Windows entry and single-instance lock, beside an everyday copy.
+    /// Release builds ignore it.
+    /// </summary>
+    public static string Profile { get; } = ReadProfile();
+
+    private static string ReadProfile()
+    {
+        var value = Environment.GetEnvironmentVariable("GLUCOSEGLANCE_PROFILE") ?? "";
+        return value.Length is > 0 and <= 20 && value.All(char.IsAsciiLetterOrDigit) ? value : "";
+    }
+#else
+    public static string Profile => "";
+#endif
+
+    /// <summary>The name this copy keeps its data under: "GlucoseGlance", or "GlucoseGlance-profile".</summary>
+    public static string DataName { get; } = Profile.Length == 0 ? Name : Name + "-" + Profile;
+
+    /// <summary>%APPDATA%\GlucoseGlance, for settings.</summary>
+    public static string SettingsDirectory { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), DataName);
+
     /// <summary>%LOCALAPPDATA%\GlucoseGlance, for the error log.</summary>
     public static string LocalDataDirectory { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Name);
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), DataName);
 }
 
 /// <summary>

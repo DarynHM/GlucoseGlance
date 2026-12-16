@@ -219,3 +219,41 @@ internal unsafe struct OPENFILENAMEW
     public uint DwReserved;
     public uint FlagsEx;
 }
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct INITCOMMONCONTROLSEX
+{
+    public uint DwSize;
+    public uint DwICC;
+}
+
+/// <summary>The header of every WM_NOTIFY message.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct NMHDR
+{
+    public nint HwndFrom;
+    public nuint IdFrom;
+    public int Code;
+}
+
+/// <summary>UDN_DELTAPOS: an up-down (spinner) arrow was pressed.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct NMUPDOWN
+{
+    public NMHDR Hdr;
+    public int IPos;
+    public int IDelta;
+}
+
+/// <summary>A tab control's tab.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct TCITEMW
+{
+    public uint Mask;
+    public uint DwState;
+    public uint DwStateMask;
+    public char* PszText;
+    public int CchTextMax;
+    public int IImage;
+    public nint LParam;
+}

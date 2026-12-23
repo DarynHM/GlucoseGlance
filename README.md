@@ -3,7 +3,7 @@
 A tiny always-on-top box for Windows that shows your current glucose from
 [Nightscout](https://nightscout.github.io/): the value and a trend arrow, coloured by range.
 
-![GlucoseGlance showing 6.5 and a rising arrow](docs/screenshot.png)
+![GlucoseGlance showing 6.5, a rising arrow, the change, the age and a 3-hour graph](docs/screenshot.png)
 
 It is a from-scratch rewrite of [FloatingGlucose](https://github.com/dabear/FloatingGlucose),
 built to use as few resources as possible and to handle your Nightscout access safely.
@@ -73,7 +73,16 @@ Measured on Windows 11, while showing a reading:
 | Private memory | 34.5 MB | 13.5 MB |
 | CPU per minute | | about 0.1 s |
 
-The native AOT exe from the release build should use less again.
+The release build uses less again. Both builds side by side on a GitHub Windows
+Server 2025 runner, showing a reading without the graph (CPU averaged over two minutes):
+
+| | Debug build (JIT) | Release build (Native AOT) |
+|---|---|---|
+| Working set | 25.0 MB | 12.8 MB |
+| Private memory | 9.6 MB | 6.8 MB |
+| CPU per minute | 0.008 s | under 0.01 s |
+
+The two tables come from different computers, so compare within a table, not between them.
 
 ## Where things are stored
 

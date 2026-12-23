@@ -18,6 +18,12 @@ namespace GlucoseGlance.Nightscout;
 public sealed class NightscoutClient
 {
     private static readonly TimeSpan MaxDeltaGap = TimeSpan.FromMinutes(15);
+
+    // Nightscout stores CGM error codes (such as 5, "sensor not calibrated", or 10, "???") in the
+    // same field as glucose. Everything below 39 mg/dL is a code, never a reading.
+    private const double MinGlucoseMgDl = 39;
+    private const double MaxGlucoseMgDl = 1000;
+
     private static readonly TimeSpan SessionRenewMargin = TimeSpan.FromMinutes(5);
 
     private readonly IHttpTransport http;
@@ -47,7 +53,8 @@ public sealed class NightscoutClient
     /// <exception cref="NightscoutException">The request failed.</exception>
     public GlucoseReading? GetLatestReading()
     {
-        var entries = this.GetJson("api/v1/entries/sgv.json?count=2", NightscoutJsonContext.Default.NightscoutEntryArray);
+        // Error codes are left out by the server, so a run of them can't hide the last real reading
+        var entries = this.GetJson("api/v1/entries/sgv.json?find%5Bsgv%5D%5B%24gte%5D=39&count=2", NightscoutJsonContext.Default.NightscoutEntryArray);
         return ToReading(entries);
     }
 
@@ -132,18 +139,16 @@ public sealed class NightscoutClient
     private static IEnumerable<NightscoutEntry> Valid(IEnumerable<NightscoutEntry>? entries)
     {
         const long maxUnixMs = 253_402_300_799_999; // DateTimeOffset.MaxValue
-        return entries?.Where(e => e.Sgv is > 0 and < 1000 && e.Date is > 0 and < maxUnixMs) ?? [];
+        return entries?.Where(e => e.Sgv is >= MinGlucoseMgDl and < MaxGlucoseMgDl && e.Date is > 0 and < maxUnixMs) ?? [];
     }
 
     internal static GlucoseReading? ToReading(IEnumerable<NightscoutEntry>? entries)
     {
-        const long maxUnixMs = 253_402_300_799_999; // DateTimeOffset.MaxValue
-        var valid = entries?
-            .Where(e => e.Sgv is > 0 and < 1000 && e.Date is > 0 and < maxUnixMs)
+        var valid = Valid(entries)
             .OrderByDescending(e => e.Date)
             .Take(2)
             .ToList();
-        if (valid is null || valid.Count == 0)
+        if (valid.Count == 0)
         {
             return null;
         }

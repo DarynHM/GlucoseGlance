@@ -3,7 +3,7 @@
 A tiny always-on-top box for Windows that shows your current glucose from
 [Nightscout](https://nightscout.github.io/): the value and a trend arrow, coloured by range.
 
-![GlucoseGlance showing 6.5 and a rising arrow](docs/screenshot.png)
+![GlucoseGlance showing 6.5, a rising arrow, the change, the age and a 3-hour graph](docs/screenshot.png)
 
 It is a from-scratch rewrite of [FloatingGlucose](https://github.com/dabear/FloatingGlucose),
 built to use as few resources as possible and to handle your Nightscout access safely.
@@ -23,17 +23,20 @@ built to use as few resources as possible and to handle your Nightscout access s
   change to the look shows on the box straight away (Cancel puts it back).
 - Old readings are never shown as current: after 15 minutes (you can change this) the box shows
   **Stale**, and after 30 it turns red.
+- CGM error codes (which Nightscout stores as values below 39 mg/dL) are never shown as glucose.
+  The last real reading stays until a new one arrives or it goes stale.
 - The tray icon shows the trend arrow in the reading's colour (or, if you prefer, the value or a
   plain coloured dot). Hover it for details: value, change since the last reading and age.
 - Drag the box to move it; drag an edge to resize it. Optional click-through, lock position and
   always-on-top.
 - Optional sound for urgent readings, with snooze (30 minutes or 2 hours) from the menu.
+  A new urgent low still sounds, and ends the snooze, unless you snoozed during an urgent low.
 - Start with Windows, if you want it.
 
 ## Install
 
-1. Download `GlucoseGlance-win-x64` from the latest successful
-   [Build](../../actions/workflows/build.yml) run and unzip it anywhere.
+1. Download `GlucoseGlance-win-x64.zip` from the [latest release](../../releases/latest) and unzip
+   it anywhere.
 2. Run `GlucoseGlance.exe`. It's a single native file: no .NET install needed.
 3. In Settings, enter your Nightscout address and, if your site isn't public, an access token.
 
@@ -70,7 +73,16 @@ Measured on Windows 11, while showing a reading:
 | Private memory | 34.5 MB | 13.5 MB |
 | CPU per minute | | about 0.1 s |
 
-The native AOT exe from the release build should use less again.
+The release build uses less again. Both builds side by side on a GitHub Windows
+Server 2025 runner, showing a reading without the graph (CPU averaged over two minutes):
+
+| | Debug build (JIT) | Release build (Native AOT) |
+|---|---|---|
+| Working set | 25.0 MB | 12.8 MB |
+| Private memory | 9.6 MB | 6.8 MB |
+| CPU per minute | 0.008 s | under 0.01 s |
+
+The two tables come from different computers, so compare within a table, not between them.
 
 ## Where things are stored
 
@@ -114,6 +126,12 @@ and doesn't count as a second copy. Release builds ignore this.
 ```powershell
 $env:GLUCOSEGLANCE_PROFILE = 'test'; dotnet run --project src/GlucoseGlance
 ```
+
+### Releasing
+
+Set `<Version>` in `Directory.Build.props`, merge that to `main`, then run the
+[Release](../../actions/workflows/release.yml) workflow. It builds and tests `main` and publishes
+the exe as a release with that version. It stops if the version has already been released.
 
 ### Layout
 

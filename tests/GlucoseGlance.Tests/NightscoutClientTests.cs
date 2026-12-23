@@ -40,7 +40,7 @@ public class NightscoutClientTests
         var data = http.Requests[1];
         Assert.Equal("jwt-1", data.Bearer);
         Assert.DoesNotContain(AccessToken, data.Url.AbsoluteUri, StringComparison.Ordinal);
-        Assert.Equal("?count=2", data.Url.Query);
+        Assert.Equal("?find[sgv][$gte]=39&count=2", Uri.UnescapeDataString(data.Url.Query));
         Assert.False(client.TokenHasAdminRights);
     }
 
@@ -311,6 +311,37 @@ public class NightscoutClientTests
         Assert.Equal([110.0, 117.0], snapshot.History.Select(p => p.MgDl));
     }
 
+    [Theory]
+    [InlineData(1)] // sensor not active
+    [InlineData(10)] // "???"
+    [InlineData(38)]
+    public void Error_codes_are_never_shown_as_glucose(double code)
+    {
+        using var http = new FakeTransport();
+        http.On("api/v1/entries/sgv.json", _ => (200, Entries((code, Now, "NOT COMPUTABLE"), (117, Now.AddMinutes(-5), "Flat"))));
+        var client = new NightscoutClient(http, Site, null, () => Now);
+
+        var latest = client.GetLatestReading();
+        var snapshot = client.GetSnapshot(TimeSpan.FromHours(3));
+
+        Assert.Equal(117, latest!.MgDl);
+        Assert.Equal(Now.AddMinutes(-5), latest.Time); // keeps its own time, so it goes stale as usual
+        Assert.Equal(117, snapshot.Latest!.MgDl);
+        Assert.Equal(Trend.Flat, snapshot.Latest.Trend);
+        Assert.Single(snapshot.History);
+    }
+
+    [Fact]
+    public void The_lowest_real_reading_is_kept()
+    {
+        using var http = new FakeTransport();
+        http.On("api/v1/entries/sgv.json", _ => (200, Entries((39, Now, "SingleDown"))));
+        var client = new NightscoutClient(http, Site, null, () => Now);
+
+        Assert.Equal(39, client.GetLatestReading()!.MgDl);
+        Assert.Equal(39, client.GetSnapshot(TimeSpan.FromHours(1)).Latest!.MgDl);
+    }
+
     [Fact]
     public void Snapshot_without_a_window_uses_the_small_request()
     {
@@ -321,7 +352,7 @@ public class NightscoutClientTests
         var snapshot = client.GetSnapshot(TimeSpan.Zero);
 
         Assert.Empty(snapshot.History);
-        Assert.Equal("?count=2", http.Requests[0].Url.Query);
+        Assert.Equal("?find[sgv][$gte]=39&count=2", Uri.UnescapeDataString(http.Requests[0].Url.Query));
     }
 
     private sealed record Request(Uri Url, string? Bearer);

@@ -23,6 +23,8 @@ built to use as few resources as possible and to handle your Nightscout access s
   change to the look shows on the box straight away (Cancel puts it back).
 - Old readings are never shown as current: after 15 minutes (you can change this) the box shows
   **Stale**, and after 30 it turns red.
+- CGM error codes (which Nightscout stores as values below 39 mg/dL) are never shown as glucose.
+  The last real reading stays until a new one arrives or it goes stale.
 - The tray icon shows the trend arrow in the reading's colour (or, if you prefer, the value or a
   plain coloured dot). Hover it for details: value, change since the last reading and age.
 - Drag the box to move it; drag an edge to resize it. Optional click-through, lock position and

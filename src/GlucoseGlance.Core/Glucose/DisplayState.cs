@@ -35,6 +35,9 @@ public sealed record DisplayState(string Text, Trend Trend, DisplayTone Tone, st
     public static DisplayState NotConfigured { get; } =
         new("N/A", Trend.Unknown, DisplayTone.Neutral, "GlucoseGlance: open Settings to connect to Nightscout", false);
 
+    /// <summary>True when the current reading is an urgent low (never for a stale one).</summary>
+    public bool IsUrgentLow { get; init; }
+
     /// <summary>Small text under the value (change and/or age); empty when none is wanted.</summary>
     public string Details { get; init; } = "";
 
@@ -106,7 +109,8 @@ public static class DisplayStateBuilder
             };
         }
 
-        var tone = options.Thresholds.Classify(reading.MgDl) switch
+        var level = options.Thresholds.Classify(reading.MgDl);
+        var tone = level switch
         {
             GlucoseLevel.UrgentLow or GlucoseLevel.UrgentHigh => DisplayTone.Urgent,
             GlucoseLevel.Low or GlucoseLevel.High => DisplayTone.Warning,
@@ -115,6 +119,7 @@ public static class DisplayStateBuilder
         var details = string.Join(" · ", new[] { options.ShowDelta ? delta : null, shortAge }.Where(p => p is not null));
         return new DisplayState(value, reading.Trend, tone, summary + failed, tone == DisplayTone.Urgent)
         {
+            IsUrgentLow = level == GlucoseLevel.UrgentLow,
             Details = details,
             Graph = graph,
         };

@@ -30,6 +30,7 @@ built to use as few resources as possible and to handle your Nightscout access s
 - Drag the box to move it; drag an edge to resize it. Optional click-through, lock position and
   always-on-top.
 - Optional sound for urgent readings, with snooze (30 minutes or 2 hours) from the menu.
+  A new urgent low still sounds, and ends the snooze, unless you snoozed during an urgent low.
 - Start with Windows, if you want it.
 
 ## Install

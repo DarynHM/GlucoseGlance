@@ -50,7 +50,8 @@ internal sealed unsafe class GlanceApp : IDisposable
     private (string Name, string File, bool Bold) appliedFont;
     private string? appliedFontProblem;
     private bool refreshing;
-    private DateTimeOffset snoozedUntil;
+    private readonly AlarmSnooze snooze = new();
+    private bool urgentLowShown;
     private uint taskbarCreatedMessage;
     private bool disposed;
 
@@ -254,8 +255,9 @@ internal sealed unsafe class GlanceApp : IDisposable
 
         this.window?.Show(state);
         this.tray?.Update(state, shown.TrayIcon);
+        this.urgentLowShown = state.IsUrgentLow;
 
-        if (fromRefresh && state.IsUrgent && this.settings.SoundAlarms && DateTimeOffset.UtcNow >= this.snoozedUntil)
+        if (fromRefresh && this.settings.SoundAlarms && this.snooze.ShouldSound(state, DateTimeOffset.UtcNow))
         {
             Winmm.PlaySoundW("SystemHand", 0, Winmm.SND_ALIAS | Winmm.SND_ASYNC);
         }
@@ -263,6 +265,8 @@ internal sealed unsafe class GlanceApp : IDisposable
 
     private void ShowMenu(int x, int y)
     {
+        // Readings can change while the menu is open: a snooze is for what showed when it opened
+        var urgentLow = this.urgentLowShown;
         var menu = CreatePopupMenu();
         try
         {
@@ -274,9 +278,9 @@ internal sealed unsafe class GlanceApp : IDisposable
             Item(Command.OpenSite, "Open Nightscout", this.client is not null);
             Item(Command.RefreshNow, "Refresh now", this.client is not null);
             Separator();
-            if (DateTimeOffset.UtcNow < this.snoozedUntil)
+            if (this.snooze.IsActive(DateTimeOffset.UtcNow))
             {
-                Item(Command.ResumeAlarms, $"Resume alarms (snoozed until {this.snoozedUntil.ToLocalTime():t})");
+                Item(Command.ResumeAlarms, $"Resume alarms (snoozed until {this.snooze.Until.ToLocalTime():t})");
             }
             else
             {
@@ -291,7 +295,7 @@ internal sealed unsafe class GlanceApp : IDisposable
             SetForegroundWindow(hwnd); // so the menu closes when you click elsewhere
             var chosen = (Command)TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, x, y, hwnd, 0);
             PostMessageW(hwnd, 0, 0, 0);
-            this.Execute(chosen);
+            this.Execute(chosen, urgentLow);
         }
         finally
         {
@@ -299,7 +303,7 @@ internal sealed unsafe class GlanceApp : IDisposable
         }
     }
 
-    private void Execute(Command command)
+    private void Execute(Command command, bool urgentLow)
     {
         switch (command)
         {
@@ -314,13 +318,13 @@ internal sealed unsafe class GlanceApp : IDisposable
                 this.RequestRefresh();
                 break;
             case Command.Snooze30:
-                this.snoozedUntil = DateTimeOffset.UtcNow.AddMinutes(30);
+                this.snooze.Start(TimeSpan.FromMinutes(30), urgentLow, DateTimeOffset.UtcNow);
                 break;
             case Command.Snooze120:
-                this.snoozedUntil = DateTimeOffset.UtcNow.AddHours(2);
+                this.snooze.Start(TimeSpan.FromHours(2), urgentLow, DateTimeOffset.UtcNow);
                 break;
             case Command.ResumeAlarms:
-                this.snoozedUntil = default;
+                this.snooze.Cancel();
                 break;
             case Command.ToggleLock:
                 this.settings.LockPosition = !this.settings.LockPosition;

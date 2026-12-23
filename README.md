@@ -35,8 +35,8 @@ built to use as few resources as possible and to handle your Nightscout access s
 
 ## Install
 
-1. Download `GlucoseGlance-win-x64` from the latest successful
-   [Build](../../actions/workflows/build.yml) run and unzip it anywhere.
+1. Download `GlucoseGlance-win-x64.zip` from the [latest release](../../releases/latest) and unzip
+   it anywhere.
 2. Run `GlucoseGlance.exe`. It's a single native file: no .NET install needed.
 3. In Settings, enter your Nightscout address and, if your site isn't public, an access token.
 
@@ -117,6 +117,12 @@ and doesn't count as a second copy. Release builds ignore this.
 ```powershell
 $env:GLUCOSEGLANCE_PROFILE = 'test'; dotnet run --project src/GlucoseGlance
 ```
+
+### Releasing
+
+Set `<Version>` in `Directory.Build.props`, merge that to `main`, then run the
+[Release](../../actions/workflows/release.yml) workflow. It builds and tests `main` and publishes
+the exe as a release with that version. It stops if the version has already been released.
 
 ### Layout
 

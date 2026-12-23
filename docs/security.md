@@ -82,9 +82,10 @@ is treated like any other untrusted input:
 
 ### Build and supply chain
 
-- CI runs on GitHub-hosted Windows runners with a read-only token.
+- CI runs on GitHub-hosted runners with a read-only token. Only the last step of a release, which
+  uploads the finished exe, can write to the repository; releases are started by hand from `main`.
 - Actions are pinned to full commit SHAs; Dependabot keeps them and the test packages current.
-- Builds are deterministic, and the CI summary shows the SHA-256 of each exe.
+- Builds are deterministic, and the CI summary and each release show the SHA-256 of the exe.
 - All warnings, including the .NET code analysers' recommended rules, fail the build.
 
 ## Data sources not included
